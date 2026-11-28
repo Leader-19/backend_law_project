@@ -34,6 +34,12 @@ return [
 
     'stores' => [
 
+        'default' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_CACHE_CONNECTION', 'default'),
+            'lock_connection' => env('REDIS_CACHE_LOCK_CONNECTION', 'default'),
+        ],
+
         'array' => [
             'driver' => 'array',
             'serialize' => false,
