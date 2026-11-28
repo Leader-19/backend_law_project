@@ -61,7 +61,7 @@ spec:
           envFrom:
             - secretRef:
                 name: laravel-secrets
-              env:
+          env:
             # Database configuration
             - name: DB_CONNECTION
               value: "mysql"
