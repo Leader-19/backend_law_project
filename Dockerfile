@@ -73,8 +73,8 @@ RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 # Copy Laravel + Vue application
 COPY . .
 
-RUN CACHE_STORE=file php artisan package:discover --ansi \
-    && CACHE_STORE=file php artisan wayfinder:generate --with-form \
+RUN CACHE_STORE=redis PERMISSION_CACHE_STORE=redis php artisan package:discover --ansi \
+    && CACHE_STORE=redis PERMISSION_CACHE_STORE=redis php artisan wayfinder:generate --with-form \
     && npm run build
 
 # Generate Wayfinder routes, actions, and form variants BEFORE the Vite build.
