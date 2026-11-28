@@ -5,21 +5,21 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Document;
 use App\Models\ReadingHistory;
+use App\Http\Requests\ReadingHistory\UpdateApiReadingProgressRequest;
+use App\Services\ReadingHistory\ReadingHistoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ReadingHistoryController extends Controller
 {
+    public function __construct(private readonly ReadingHistoryService $historyService) {}
+
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
 
         $viewableCategoryIds = $user->getViewableCategoryIds();
-        $history = $user->readingHistory()
-            ->whereHas('document.category', fn ($q) => $q->whereIn('categories.id', $viewableCategoryIds))
-            ->with('document.category')
-            ->latest('last_opened_at')
-            ->paginate(12);
+        $history = $this->historyService->paginateForUser($user, $viewableCategoryIds, true);
 
         // Eloquent casts the primary key back to int on read regardless of
         // what's assigned to it, so the uuid swap has to happen on the
@@ -45,34 +45,15 @@ class ReadingHistoryController extends Controller
         ]);
     }
 
-    public function updateProgress(Request $request): JsonResponse
+    public function updateProgress(UpdateApiReadingProgressRequest $request): JsonResponse
     {
-        $request->validate([
-            'document_id' => 'required|string|exists:documents,uuid',
-            'last_page' => 'required|integer|min:1',
-            'total_pages' => 'required|integer|min:1',
-        ]);
+        $validated = $request->validated();
 
         $user = $request->user();
-        $document = Document::with('category')->where('uuid', $request->input('document_id'))->firstOrFail();
+        $document = Document::with('category')->where('uuid', $validated['document_id'])->firstOrFail();
         abort_unless($document->category && $user->hasCategoryPermission('view', $document->category), 403);
 
-        $progress = ($request->input('total_pages') > 0)
-            ? round(($request->input('last_page') / $request->input('total_pages')) * 100, 2)
-            : 0;
-
-        $history = ReadingHistory::updateOrCreate(
-            [
-                'user_id' => $user->id,
-                'document_id' => $document->id,
-            ],
-            [
-                'last_page' => $request->input('last_page'),
-                'total_pages' => $request->input('total_pages'),
-                'progress_percent' => $progress,
-                'last_opened_at' => now(),
-            ]
-        );
+        $history = $this->historyService->updateProgress($user, $document, (int) $validated['last_page'], (int) $validated['total_pages']);
 
         return response()->json([
             'status' => 'success',
@@ -87,9 +68,7 @@ class ReadingHistoryController extends Controller
         $document->loadMissing('category');
         abort_unless($document->category && $user->hasCategoryPermission('view', $document->category), 403);
 
-        $history = ReadingHistory::where('user_id', $user->id)
-            ->where('document_id', $document->id)
-            ->first();
+        $history = $this->historyService->progressFor($user, $document);
 
         return response()->json([
             'status' => 'success',

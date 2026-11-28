@@ -3,26 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\Certificate;
-use Barryvdh\DomPDF\PDF;
+use App\Services\Certificates\CertificatesService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
 class CertificateController extends Controller
 {
+    public function __construct(private readonly CertificatesService $certificates) {}
+
     public function index(Request $request): InertiaResponse
     {
-        $certificates = $request->user()
-            ->certificates()
-            ->with([
-                'quiz:id,title,category_id',
-                'quiz.category:id,title',
-            ])
-            ->latest()
-            ->paginate(12);
+        $certificates = $this->certificates->paginateForUser($request->user());
 
         return Inertia::render('Certificates/Index', [
             'certificates' => $certificates,
@@ -33,7 +27,7 @@ class CertificateController extends Controller
     {
         abort_unless($certificate->user_id === $request->user()->id, 403);
 
-        $certificate->load([
+        $certificate = $this->certificates->load($certificate, [
             'quiz:id,title,category_id',
             'quiz.category:id,title',
             'user:id,name,email',
@@ -51,12 +45,12 @@ class CertificateController extends Controller
     {
         abort_unless($certificate->user_id === $request->user()->id, 403);
 
-        $certificate->loadMissing(['quiz.category', 'user']);
+        $certificate = $this->certificates->load($certificate, ['quiz.category', 'user']);
 
         // Serve existing PDF if available
-        if ($certificate->pdf_path && Storage::disk('public')->exists($certificate->pdf_path)) {
+        if ($this->certificates->pdfExists($certificate)) {
             return response()->file(
-                Storage::disk('public')->path($certificate->pdf_path),
+                $this->certificates->pdfPath($certificate),
                 [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="certificate-'.$certificate->certificate_number.'.pdf"',
@@ -69,40 +63,13 @@ class CertificateController extends Controller
 
     public function generatePdf(Certificate $certificate): Response
     {
-        $certificate->loadMissing(['quiz.category', 'user']);
-
-        $pdf = app(PDF::class);
-        $pdf->loadView('certificates.certificate', [
-            'userName' => $certificate->user->name,
-            'quizTitle' => $certificate->quiz->title,
-            'categoryName' => $certificate->quiz->category->title ?? 'N/A',
-            'score' => $certificate->score,
-            'certificateNumber' => $certificate->certificate_number,
-            'issuedDate' => $certificate->created_at->format('F d, Y'),
-        ]);
-
-        $filename = 'certificates/'.$certificate->certificate_number.'.pdf';
-
-        if (! Storage::disk('public')->exists($filename)) {
-            Storage::disk('public')->put($filename, $pdf->output());
-        }
-
-        if (! $certificate->pdf_path) {
-            $certificate->update(['pdf_path' => $filename]);
-        }
-
-        return $pdf->download('certificate-'.$certificate->certificate_number.'.pdf');
+        return $this->certificates->prepareDownload($certificate)
+            ->download('certificate-'.$certificate->certificate_number.'.pdf');
     }
 
     public function verify(Request $request, string $certificateNumber): JsonResponse
     {
-        $certificate = Certificate::where('certificate_number', $certificateNumber)
-            ->with([
-                'user:id,name,email',
-                'quiz:id,title,category_id',
-                'quiz.category:id,title',
-            ])
-            ->first();
+        $certificate = $this->certificates->findByNumber($certificateNumber);
 
         if (! $certificate) {
             return response()->json([

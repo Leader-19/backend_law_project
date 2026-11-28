@@ -3,9 +3,10 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/vue3';
 import { ref, computed } from 'vue';
-import { Trash2, Search, X, AlertTriangle, AlertCircle, Info, Database, RefreshCw } from '@lucide/vue';
-import DataTable from '@/components/ui/data-table/DataTable.vue';
+import { AlertTriangle, AlertCircle, Info } from '@lucide/vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
+import ActivityLogTable from '@/components/activity-log/ActivityLogTable.vue';
+import ActivityLogToolbar from '@/components/activity-log/ActivityLogToolbar.vue';
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Activity Logs', href: '/activity-logs' },
@@ -192,197 +193,34 @@ function isIssueLog(log: any) {
 
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex h-full flex-1 flex-col gap-4 overflow-x-auto rounded-[5px] p-4">
-            <!-- Header -->
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                    <h1 class="text-xl font-bold text-slate-900 dark:text-white">Activity Logs</h1>
-                    <p class="text-sm text-slate-500">{{ pagination.total }} total entries</p>
-                </div>
-                <div class="flex items-center gap-2">
-                    <button
-                        @click="runHealthCheck"
-                        class="inline-flex items-center gap-2 rounded-[5px] border border-emerald-200 bg-white px-3 py-2 text-xs font-semibold text-emerald-600 hover:bg-emerald-50 transition-colors dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-400"
-                    >
-                        <RefreshCw class="h-3.5 w-3.5" />
-                        DB Health Check
-                    </button>
-                    <button
-                        v-if="selectedIds.length > 0"
-                        @click="deleteSelected"
-                        class="inline-flex items-center gap-2 rounded-[5px] bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 transition-colors"
-                    >
-                        <Trash2 class="h-3.5 w-3.5" />
-                        Delete ({{ selectedIds.length }})
-                    </button>
-                    <button
-                        @click="confirmClearAll"
-                        class="inline-flex items-center gap-2 rounded-[5px] border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors dark:border-red-800 dark:bg-slate-900 dark:text-red-400"
-                    >
-                        <AlertTriangle class="h-3.5 w-3.5" />
-                        Clear All
-                    </button>
-                </div>
-            </div>
+            <ActivityLogToolbar
+                v-model:selected-action="selectedAction"
+                v-model:search-query="searchQuery"
+                :total="props.pagination.total"
+                :selected-count="selectedIds.length"
+                @health-check="runHealthCheck"
+                @delete-selected="deleteSelected"
+                @clear-all="confirmClearAll"
+                @search-input="onSearchInput"
+                @apply-filters="applyFilters"
+                @clear-filters="clearFilters"
+            />
 
-            <!-- Filters -->
-            <div class="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-                <div class="relative flex-1 w-full sm:max-w-xs">
-                    <Search class="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                        v-model="searchQuery"
-                        @input="onSearchInput"
-                        type="text"
-                        placeholder="Search description, IP, user..."
-                        class="w-full rounded-[5px] border border-slate-200 bg-white py-2 pl-9 pr-4 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    <button
-                        v-if="searchQuery"
-                        @click="searchQuery = ''; applyFilters()"
-                        class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    >
-                        <X class="h-4 w-4" />
-                    </button>
-                </div>
-
-                <select
-                    v-model="selectedAction"
-                    @change="applyFilters"
-                    class="rounded-[5px] border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                    <option value="">All actions</option>
-                    <option value="created">Created</option>
-                    <option value="updated">Updated</option>
-                    <option value="deleted">Deleted</option>
-                    <option value="issue">System Issues</option>
-                    <option value="health_check">Health Checks</option>
-                </select>
-
-                <button
-                    v-if="selectedAction || searchQuery"
-                    @click="clearFilters"
-                    class="inline-flex items-center gap-1 rounded-[5px] border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400"
-                >
-                    <X class="h-3.5 w-3.5" /> Clear filters
-                </button>
-            </div>
-
-            <!-- Table -->
-            <DataTable
-                :data="logs"
-                :pagination="pagination"
-                :columns="['select', 'id', 'action', 'description', 'user', 'ip', 'details', 'date', 'actions']"
+            <ActivityLogTable
+                v-model:selected-ids="selectedIds"
+                :logs="props.logs"
+                :pagination="props.pagination"
+                :action-label="actionLabel"
+                :action-class="actionClass"
+                :severity-config="severityConfig"
+                :is-all-selected="isAllSelected"
+                :is-issue-log="isIssueLog"
+                :format-value="formatValue"
                 @page-change="changePage"
                 @per-page-change="changePerPage"
-            >
-                <template #header-select>
-                    <input
-                        type="checkbox"
-                        :checked="isAllSelected"
-                        @change="toggleSelectAll"
-                        class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                    />
-                </template>
-                <template #select="{ item }">
-                    <input
-                        v-model="selectedIds"
-                        type="checkbox"
-                        :value="item.id"
-                        class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                    />
-                </template>
-                <template #header-id>#</template>
-                <template #header-action>Action</template>
-                <template #header-description>Description</template>
-                <template #header-user>User</template>
-                <template #header-ip>IP</template>
-                <template #header-details>Details</template>
-                <template #header-date>Date</template>
-                <template #header-actions>Actions</template>
-
-                <template #id="{ item }">
-                    <span class="text-gray-500">{{ item.id }}</span>
-                </template>
-
-                <template #action="{ item }">
-                    <div class="flex items-center gap-2">
-                        <span
-                            class="rounded px-2 py-1 text-xs font-medium"
-                            :class="actionClass[item.action] ?? 'bg-gray-100 text-gray-700'"
-                        >
-                            {{ actionLabel[item.action] ?? item.action }}
-                        </span>
-                        <span
-                            v-if="item.severity"
-                            class="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold uppercase"
-                            :class="severityConfig[item.severity]?.class ?? 'bg-gray-100 text-gray-600'"
-                        >
-                            <component :is="severityConfig[item.severity]?.icon ?? AlertCircle" class="h-3 w-3" />
-                            {{ item.severity }}
-                        </span>
-                    </div>
-                </template>
-
-                <template #description="{ item }">
-                    <div class="max-w-xs truncate">
-                        <div class="flex items-center gap-2">
-                            <Database v-if="isIssueLog(item)" class="h-4 w-4 text-orange-500 flex-shrink-0" />
-                            <span>{{ item.description }}</span>
-                        </div>
-                    </div>
-                </template>
-
-                <template #user="{ item }">
-                    <span class="font-medium">{{ item.causer?.name ?? 'Automated task' }}</span>
-                </template>
-
-                <template #ip="{ item }">
-                    <span class="text-gray-500 text-xs">{{ item.ip_address }}</span>
-                </template>
-
-                <template #details="{ item }">
-                    <div v-if="item.new_data && isIssueLog(item)" class="space-y-1 max-w-xs">
-                        <div v-for="(value, key) in item.new_data" :key="'d-' + key" class="text-xs">
-                            <span class="font-medium text-slate-600 dark:text-slate-400">{{ key }}:</span>
-                            <span class="text-orange-600 dark:text-orange-400 ml-1">{{ formatValue(value) }}</span>
-                        </div>
-                    </div>
-                    <div v-else-if="item.new_data" class="space-y-1 max-w-xs">
-                        <div v-for="(value, key) in item.new_data" :key="'n-' + key" class="text-xs">
-                            <span class="font-medium">{{ key }}</span>:
-                            <span class="text-green-600">{{ formatValue(value) }}</span>
-                            <span
-                                v-if="item.old_data && key in item.old_data"
-                                class="text-gray-400"
-                            >
-                                (was {{ formatValue(item.old_data[key]) }})
-                            </span>
-                        </div>
-                    </div>
-                    <div v-else-if="item.old_data" class="space-y-1 max-w-xs">
-                        <div v-for="(value, key) in item.old_data" :key="'o-' + key" class="text-xs">
-                            <span class="font-medium">{{ key }}</span>:
-                            <span class="text-red-600 line-through">{{ formatValue(value) }}</span>
-                        </div>
-                    </div>
-                    <span v-else class="text-gray-400">—</span>
-                </template>
-
-                <template #date="{ item }">
-                    <span class="text-gray-500 text-xs whitespace-nowrap">{{ item.created_at }}</span>
-                </template>
-
-                <template #actions="{ item }">
-                    <button
-                        @click="deleteSingle(item.id)"
-                        class="p-1.5 rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors dark:hover:bg-red-950"
-                        title="Delete log"
-                    >
-                        <Trash2 class="h-4 w-4" />
-                    </button>
-                </template>
-
-                <template #empty>No activity logs found.</template>
-            </DataTable>
+                @toggle-select-all="toggleSelectAll"
+                @delete-single="deleteSingle"
+            />
 
             <!-- Delete Confirmation Modal -->
             <ConfirmModal

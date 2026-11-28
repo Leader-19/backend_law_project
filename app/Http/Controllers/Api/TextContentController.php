@@ -3,21 +3,25 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Requests\TextContent\TextContentRequest;
-use App\Models\Category;
+use App\Http\Requests\TextContent\ApiTextContentIndexRequest;
 use App\Models\TextContent;
+use App\Services\TextContents\TextContentsService;
 use Illuminate\Http\Request;
 
 class TextContentController extends Controller
 {
-    public function index(Request $request)
+    public function __construct(private readonly TextContentsService $contents) {}
+
+    public function index(ApiTextContentIndexRequest $request)
     {
         $user = $request->user();
         $isAdmin = $user && $user->hasRole('Admin');
         $viewableIds = $isAdmin ? null : ($user
             ? $user->getViewableCategoryIds()
-            : Category::where('access_type', 'public')->pluck('id')->all());
+            : $this->contents->publicCategoryIds());
 
-        $perPage = $request->get('per_page', 15);
+        $filters = $request->validated();
+        $perPage = (int) ($filters['per_page'] ?? 15);
 
         if (! $isAdmin && empty($viewableIds)) {
             return response()->json([
@@ -32,25 +36,7 @@ class TextContentController extends Controller
             ]);
         }
 
-        $search = $request->get('search', '');
-        $categoryId = $request->get('category_id');
-
-        $query = TextContent::with('category:id,title')
-            ->when(! $isAdmin, fn ($q) => $q->whereIn('category_id', $viewableIds));
-
-        if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                    ->orWhere('body', 'like', "%{$search}%");
-            });
-        }
-
-        if ($categoryId) {
-            $query->where('category_id', $categoryId);
-        }
-
-        $paginated = $query->orderBy('created_at', 'desc')
-            ->paginate($perPage);
+        $paginated = $this->contents->apiPaginate($viewableIds, $isAdmin, $filters['search'] ?? '', $filters['category_id'] ?? null, $perPage);
 
         return response()->json([
             'status' => 'success',
@@ -66,13 +52,10 @@ class TextContentController extends Controller
 
     public function store(TextContentRequest $request)
     {
-        $category = Category::findOrFail($request->validated('category_id'));
+        $category = $this->contents->findCategory($request->validated('category_id'));
         $this->authorize('create', [TextContent::class, $category]);
 
-        $textContent = TextContent::create([
-            ...$request->validated(),
-            'user_id' => $request->user()->id,
-        ]);
+        $textContent = $this->contents->create($request->validated(), $request->user()->id);
 
         return response()->json([
             'status' => 'success',
@@ -83,7 +66,7 @@ class TextContentController extends Controller
 
     public function show(Request $request, string $id)
     {
-        $textContent = TextContent::with('category:id,title,access_type,parent_id')->findOrFail($id);
+        $textContent = $this->contents->find($id);
         $user = $request->user();
         $isAdmin = $user && $user->hasRole('Admin');
 
@@ -103,25 +86,25 @@ class TextContentController extends Controller
 
     public function update(TextContentRequest $request, string $id)
     {
-        $textContent = TextContent::findOrFail($id);
+        $textContent = $this->contents->find($id);
         $this->authorize('update', $textContent);
         $this->authorizeCategoryMove($request, $textContent->category_id);
 
-        $textContent->update($request->validated());
+        $textContent = $this->contents->update($id, $request->validated());
 
         return response()->json([
             'status' => 'success',
             'message' => 'Text content updated successfully.',
-            'data' => $textContent->fresh()->load('category:id,title'),
+            'data' => $textContent->load('category:id,title'),
         ]);
     }
 
     public function destroy(string $id)
     {
-        $textContent = TextContent::findOrFail($id);
+        $textContent = $this->contents->find($id);
         $this->authorize('delete', $textContent);
 
-        $textContent->delete();
+        $this->contents->delete($id);
 
         return response()->noContent();
     }
@@ -140,7 +123,7 @@ class TextContentController extends Controller
             return;
         }
 
-        $targetCategory = Category::findOrFail($newCategoryId);
+        $targetCategory = $this->contents->findCategory($newCategoryId);
         abort_unless(
             $request->user()->hasRole('Admin') || $request->user()->hasCategoryPermission('edit', $targetCategory),
             403,

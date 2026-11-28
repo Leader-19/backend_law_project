@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use App\Models\Document;
+use App\Http\Requests\Categories\BulkDestroyCategoriesRequest;
+use App\Http\Requests\Categories\CategoryIndexRequest;
+use App\Http\Requests\Categories\StoreCategoryRequest;
+use App\Http\Requests\Categories\UpdateCategoryRequest;
 use App\Services\Categories\CategoriesService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class CategoryController extends Controller
@@ -21,62 +23,29 @@ class CategoryController extends Controller
      */
     private function getParents(?array $viewableIds = null)
     {
-        $cacheKey = $viewableIds === null
-            ? 'categories.parents.admin'
-            : 'categories.parents.'.md5(implode(',', $viewableIds));
-
-        return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($viewableIds) {
-            return Category::query()
-                ->when($viewableIds !== null, fn ($q) => $q->whereIn('id', $viewableIds))
-                ->orderBy('title')
-                ->get(['id', 'title', 'parent_id']);
-        });
+        return $this->service->parents($viewableIds);
     }
 
-    public function index(Request $request)
+    public function index(CategoryIndexRequest $request)
     {
         $this->authorize('viewAny', Category::class);
 
-        $perPage = min(max((int) $request->get('per_page', 10), 5), 50);
-        $parentIds = $request->input('parent_ids', []);
-        $parentIds = is_array($parentIds) ? $parentIds : [];
-
-        $parentIds = validator(['parent_ids' => $parentIds], [
-            'parent_ids' => ['array'],
-            'parent_ids.*' => ['integer', 'exists:categories,id'],
-        ])->validate()['parent_ids'];
+        $filters = $request->validated();
+        $perPage = (int) ($filters['per_page'] ?? 10);
+        $parentIds = $filters['parent_ids'] ?? [];
 
         $user = $request->user();
         $isAdmin = $user->hasRole('Admin');
         $viewableIds = $isAdmin ? null : $user->getViewableCategoryIds();
 
-        $query = Category::query()
-            ->with('parent:id,title')
-            ->withCount('documents');
-
-        if (! $isAdmin) {
-            $query->whereIn('id', $viewableIds);
-        }
-
-        if (! empty($parentIds)) {
-            $query->whereIn('parent_id', $parentIds);
-        }
-
-        $paginated = $query->orderBy('title')
-            ->paginate($perPage)
+        $paginated = $this->service->paginateVisible($perPage, $parentIds, $viewableIds)
             ->appends($request->except('page'));
 
         // Avoid N+1: load current user's permissions in one query
         $userPermissions = [];
         if (! $isAdmin) {
             $categoryIds = collect($paginated->items())->pluck('id')->all();
-
-            $userPermissions = $user->categoryPermissions()
-                ->whereIn('category_id', $categoryIds)
-                ->get()
-                ->groupBy('pivot.category_id')
-                ->map(fn ($rows) => $rows->pluck('pivot.permission')->all())
-                ->toArray();
+            $userPermissions = $this->service->userPermissionsForCategories((int) $user->id, $categoryIds);
         }
 
         $categories = collect($paginated->items())->map(function ($category) use ($isAdmin, $userPermissions, $viewableIds) {
@@ -118,20 +87,13 @@ class CategoryController extends Controller
         ]);
     }
 
-    public function store(Request $request)
+    public function store(StoreCategoryRequest $request)
     {
         $this->authorize('create', Category::class);
 
-        $request->validate([
-            'title' => 'required|string|max:255',
-            'description' => 'nullable|string|max:500',
-            'parent_id' => ['nullable', 'integer', Rule::exists('categories', 'id')],
-            'access_type' => ['required', Rule::in(['public', 'plan'])],
-        ]);
+        $this->service->store($request->validated(), (int) $request->user()->id);
 
-        $this->service->store($request);
-
-        $this->clearCategoryCaches();
+        $this->service->clearCaches();
 
         return redirect()->route('categories.index')
             ->with('success', 'Category created successfully!');
@@ -145,36 +107,14 @@ class CategoryController extends Controller
         $isAdmin = $user->hasRole('Admin');
         $viewableIds = $isAdmin ? null : $user->getViewableCategoryIds();
 
-        $documents = Document::where('category_id', $category->id)
-            ->with('user:id,name')
-            ->latest()
-            ->paginate(10);
-
-        $subcategories = Category::where('parent_id', $category->id)
-            ->when(! $isAdmin, fn ($q) => $q->whereIn('id', $viewableIds))
-            ->withCount('documents')
-            ->orderBy('title')
-            ->get(['id', 'title', 'description', 'parent_id']);
-
-        // Only load tree when needed (and cache it)
-        $allCategories = Cache::remember(
-            $isAdmin ? 'categories.tree.admin' : 'categories.tree.'.$user->id,
-            now()->addMinutes(15),
-            function () use ($isAdmin, $viewableIds) {
-                return Category::query()
-                    ->whereNull('parent_id')
-                    ->when(! $isAdmin, fn ($q) => $q->whereIn('id', $viewableIds))
-                    ->with('childrenRecursive')
-                    ->orderBy('title')
-                    ->get();
-            }
-        );
+        $data = $this->service->detailData($category, $viewableIds);
+        $documents = $data['documents'];
 
         return Inertia::render('Category/CategoryDetails', [
             'category' => $category,
-            'categories' => $allCategories,
+            'categories' => $data['categories'],
             'documents' => $documents->items(),
-            'subcategories' => $subcategories,
+            'subcategories' => $data['subcategories'],
             'pagination' => [
                 'current_page' => $documents->currentPage(),
                 'last_page' => $documents->lastPage(),
@@ -191,20 +131,9 @@ class CategoryController extends Controller
         $user = $request->user();
         $isAdmin = $user->hasRole('Admin');
 
-        $documents = Document::where('category_id', $category->id)
-            ->with('user:id,name')
-            ->latest()
-            ->paginate(10);
-
-        // Use withCount instead of extra query
-        $category->loadCount('documents');
-
-        $userPermissions = $isAdmin
-            ? ['manage']
-            : $category->users()
-                ->where('user_id', $user->id)
-                ->pluck('permission')
-                ->all();
+        $data = $this->service->dashboardData($category, (int) $user->id, $isAdmin);
+        $category = $data['category'];
+        $documents = $data['documents'];
 
         return Inertia::render('Category/CategoryDashboard', [
             'category' => [
@@ -222,7 +151,7 @@ class CategoryController extends Controller
                 'per_page' => $documents->perPage(),
                 'total' => $documents->total(),
             ],
-            'user_permissions' => $userPermissions,
+            'user_permissions' => $data['user_permissions'],
         ]);
     }
 
@@ -231,38 +160,22 @@ class CategoryController extends Controller
         $category = $this->service->find($id);
         $this->authorize('update', $category);
 
-        $excludeIds = $this->categoryAndDescendantIds((int) $id);
+        $excludeIds = $this->service->descendantIds((int) $id);
 
         return Inertia::render('Category/CategoryUpdate', [
             'category' => $category,
-            'parents' => Category::whereNotIn('id', $excludeIds)
-                ->orderBy('title')
-                ->get(['id', 'title', 'parent_id']),
+            'parents' => $this->service->parentCandidates($excludeIds),
         ]);
     }
 
-    public function update(Request $request, string $id)
+    public function update(UpdateCategoryRequest $request, string $id)
     {
         $category = $this->service->find($id);
         $this->authorize('update', $category);
 
-        $excludeIds = $this->categoryAndDescendantIds((int) $id);
+        $this->service->update($request->validated(), $id);
 
-        $request->validate([
-            'title' => 'required|string|max:255',
-            'description' => 'nullable|string|max:500',
-            'parent_id' => [
-                'nullable',
-                'integer',
-                Rule::exists('categories', 'id'),
-                Rule::notIn($excludeIds),
-            ],
-            'access_type' => ['required', Rule::in(['public', 'plan'])],
-        ]);
-
-        $this->service->update($request, $id);
-
-        $this->clearCategoryCaches();
+        $this->service->clearCaches();
 
         return redirect()->route('categories.index')
             ->with('success', 'Category updated successfully!');
@@ -275,63 +188,27 @@ class CategoryController extends Controller
 
         $this->service->delete($id);
 
-        $this->clearCategoryCaches();
+        $this->service->clearCaches();
 
         return redirect()->route('categories.index')
             ->with('success', 'Category deleted successfully!');
     }
 
-    public function bulkDestroy(Request $request)
+    public function bulkDestroy(BulkDestroyCategoriesRequest $request)
     {
-        $validated = $request->validate([
-            'ids' => ['required', 'array', 'min:1', 'max:50'],
-            'ids.*' => ['integer', 'distinct', 'exists:categories,id'],
-        ]);
+        $validated = $request->validated();
 
-        $categories = Category::whereIn('id', $validated['ids'])->get();
+        $categories = $this->service->findMany($validated['ids']);
 
         foreach ($categories as $category) {
             $this->authorize('delete', $category);
             $this->service->delete($category->id);
         }
 
-        $this->clearCategoryCaches();
+        $this->service->clearCaches();
 
         return redirect()->route('categories.index')
             ->with('success', 'Selected categories deleted successfully!');
     }
 
-    private function clearCategoryCaches(): void
-    {
-        Cache::forget('categories.list');
-        Cache::forget('categories.parents.admin');
-        // Clear user-specific caches (simple approach)
-        Cache::flush(); // or use cache tags if available
-    }
-
-    /**
-     * Return a category and every nested child (prevent circular trees).
-     */
-    private function categoryAndDescendantIds(int $categoryId): array
-    {
-        $ids = [$categoryId];
-        $pending = [$categoryId];
-
-        while (! empty($pending)) {
-            $found = Category::whereIn('parent_id', $pending)
-                ->pluck('id')
-                ->all();
-
-            $pending = [];
-
-            foreach ($found as $id) {
-                if (! in_array($id, $ids, true)) {
-                    $ids[] = $id;
-                    $pending[] = $id;
-                }
-            }
-        }
-
-        return $ids;
-    }
 }

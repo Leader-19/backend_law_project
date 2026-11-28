@@ -4,23 +4,16 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\SubscriptionRequest;
-use App\Models\SubscriptionPlan;
-use App\Models\UserSubscription;
-use App\Services\SubscriptionService;
+use App\Services\SubscriptionPlans\UserSubscriptionsService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class UserSubscriptionController extends Controller
 {
+    public function __construct(private readonly UserSubscriptionsService $subscriptions) {}
+
     public function index(Request $request)
     {
-        $user = $request->user();
-        app(SubscriptionService::class)->expireEndedSubscriptions();
-
-        $subscriptions = UserSubscription::where('user_id', $user->id)
-            ->with('plan:id,name,slug,description,price,currency,duration_days,features')
-            ->orderByDesc('created_at')
-            ->get(['id', 'subscription_plan_id', 'status', 'starts_at', 'ends_at', 'cancelled_at', 'created_at']);
+        $subscriptions = $this->subscriptions->listFor($request->user());
 
         return response()->json([
             'status' => 'success',
@@ -30,67 +23,29 @@ class UserSubscriptionController extends Controller
 
     public function store(SubscriptionRequest $request)
     {
-        $user = $request->user();
-        $validated = $request->validated();
-
-        $plan = SubscriptionPlan::findOrFail($validated['subscription_plan_id']);
-
-        if (! $plan->is_active) {
+        $result = $this->subscriptions->choosePlan($request->user(), $request->validated('subscription_plan_id'));
+        if (! $result['available']) {
             return response()->json(['message' => 'This plan is not available.'], 422);
         }
 
-        if ((float) $plan->price > 0) {
-            $subscription = UserSubscription::firstOrCreate(
-                [
-                    'user_id' => $user->id,
-                    'subscription_plan_id' => $plan->id,
-                    'status' => 'pending',
-                ],
-                [
-                    'starts_at' => null,
-                    'ends_at' => null,
-                ],
-            );
-
+        if ($result['pending']) {
             return response()->json([
                 'status' => 'pending',
                 'message' => 'Your paid plan selection is pending payment confirmation.',
-                'subscription' => $subscription->load('plan:id,name,slug,description,price,currency,duration_days,features'),
+                'subscription' => $result['subscription'],
             ], 202);
         }
-
-        $subscription = DB::transaction(function () use ($user, $plan) {
-            $sub = UserSubscription::create([
-                'user_id' => $user->id,
-                'subscription_plan_id' => $plan->id,
-                'status' => 'active',
-                'starts_at' => now(),
-                'ends_at' => $plan->duration_days ? now()->addDays($plan->duration_days) : null,
-            ]);
-
-            return $sub;
-        });
 
         return response()->json([
             'status' => 'success',
             'message' => 'Subscription activated successfully.',
-            'subscription' => $subscription->load('plan:id,name,slug,description,price,currency,duration_days,features'),
+            'subscription' => $result['subscription'],
         ], 201);
     }
 
     public function cancel(Request $request)
     {
-        $user = $request->user();
-
-        $subscription = UserSubscription::where('user_id', $user->id)
-            ->where('status', 'active')
-            ->latest()
-            ->firstOrFail();
-
-        $subscription->update([
-            'status' => 'cancelled',
-            'cancelled_at' => now(),
-        ]);
+        $this->subscriptions->cancelLatestActive($request->user());
 
         return response()->json([
             'status' => 'success',

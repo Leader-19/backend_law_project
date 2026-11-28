@@ -3,72 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Models\Document;
-use App\Models\UserLibrary;
+use App\Http\Requests\Library\BulkDestroyLibraryRequest;
+use App\Http\Requests\Library\LibraryCheckRequest;
+use App\Http\Requests\Library\LibraryIndexRequest;
+use App\Http\Requests\Library\StoreLibraryDocumentRequest;
+use App\Services\Library\LibraryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class LibraryController extends Controller
 {
-    public function index(Request $request): JsonResponse
+    public function __construct(private readonly LibraryService $library) {}
+
+    public function index(LibraryIndexRequest $request): JsonResponse
     {
         $user = $request->user();
-
         $viewableCategoryIds = $user->getViewableCategoryIds();
-        $query = $user->library()->with('category')
-            ->whereHas('category', fn ($q) => $q->whereIn('categories.id', $viewableCategoryIds));
-
-        // Apply sorting
-        // Note: the BelongsToMany library() relationship already JOINs documents
-        // with user_library, so we can reference documents.* columns directly.
-        $sort = $request->input('sort', 'newest');
-        switch ($sort) {
-            case 'oldest':
-                $query->oldest('user_library.created_at');
-                break;
-            case 'title_asc':
-                $query->orderBy('documents.doc_title', 'asc');
-                break;
-            case 'title_desc':
-                $query->orderBy('documents.doc_title', 'desc');
-                break;
-            case 'category':
-                $query->join('categories', 'documents.category_id', '=', 'categories.id')
-                    ->orderBy('categories.title', 'asc');
-                break;
-            default: // newest
-                $query->latest('user_library.created_at');
-                break;
-        }
-
-        if ($search = $request->input('search')) {
-            $query->whereHas('document', function ($q) use ($search) {
-                $q->where('doc_name', 'like', "%{$search}%")
-                    ->orWhere('doc_title', 'like', "%{$search}%")
-                    ->orWhere('description', 'like', "%{$search}%");
-            });
-        }
-
-        if (($categoryId = $request->input('category_id')) !== null && $categoryId !== '') {
-            if ($categoryId === '0') {
-                // Uncategorized — documents with no category
-                $query->where('document_id', function ($q) {
-                    $q->select('id')
-                        ->from('documents')
-                        ->whereNull('category_id')
-                        ->orWhere('category_id', 0);
-                });
-            } else {
-                $query->where('document_id', function ($q) use ($categoryId) {
-                    $q->select('id')
-                        ->from('documents')
-                        ->where('category_id', $categoryId);
-                });
-            }
-        }
-
-        $perPage = min((int) $request->input('per_page', 12), 50);
-        $libraryItems = $query->paginate($perPage);
+        $data = $this->library->indexData($user, $viewableCategoryIds, $request->validated());
+        $libraryItems = $data['items'];
         // Eloquent casts the primary key back to int on read regardless of
         // what's assigned to it, so the uuid swap has to happen on the
         // already-converted array, not on the live model attribute.
@@ -79,45 +31,10 @@ class LibraryController extends Controller
             return $array;
         });
 
-        // Get distinct categories with document counts from the user's full library.
-        // Use DB::table() directly instead of the BelongsToMany relationship to
-        // avoid extra pivot columns being added to SELECT (which breaks GROUP BY
-        // under only_full_group_by mode).
-        $categories = DB::table('user_library')
-            ->join('documents', 'user_library.document_id', '=', 'documents.id')
-            ->join('categories', 'documents.category_id', '=', 'categories.id')
-            ->where('user_library.user_id', $user->id)
-            ->whereIn('categories.id', $viewableCategoryIds)
-            ->select('categories.id', 'categories.title')
-            ->selectRaw('COUNT(DISTINCT user_library.document_id) as document_count')
-            ->groupBy('categories.id', 'categories.title')
-            ->orderBy('categories.title')
-            ->get();
-
-        // Count uncategorized documents (no category or category_id = 0).
-        // Use DB::table() directly to avoid extra pivot columns from BelongsToMany.
-        $uncategorizedCount = DB::table('user_library')
-            ->join('documents', 'user_library.document_id', '=', 'documents.id')
-            ->where('user_library.user_id', $user->id)
-            ->whereIn('documents.category_id', $viewableCategoryIds)
-            ->where(function ($q) {
-                $q->whereNull('documents.category_id')
-                    ->orWhere('documents.category_id', 0);
-            })
-            ->count();
-
-        if ($uncategorizedCount > 0) {
-            $categories->push((object) [
-                'id' => '0',
-                'title' => 'Uncategorized',
-                'document_count' => $uncategorizedCount,
-            ]);
-        }
-
         return response()->json([
             'status' => 'success',
             'data' => $libraryItems->items(),
-            'categories' => $categories,
+            'categories' => $data['categories'],
             'total' => $libraryItems->total(),
             'current_page' => $libraryItems->currentPage(),
             'last_page' => $libraryItems->lastPage(),
@@ -125,35 +42,21 @@ class LibraryController extends Controller
         ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(StoreLibraryDocumentRequest $request): JsonResponse
     {
-        $request->validate([
-            'document_id' => 'required|string|exists:documents,uuid',
-        ]);
-
         $user = $request->user();
-        $document = Document::with('category')->where('uuid', $request->input('document_id'))->firstOrFail();
+        $document = $this->library->findDocumentByUuid($request->validated('document_id'));
 
         if (! $document->category || ! $user->hasCategoryPermission('view', $document->category)) {
             return response()->json(['status' => 'error', 'message' => 'You do not have access to this document.'], 403);
         }
 
-        // Check if already in library
-        $exists = UserLibrary::where('user_id', $user->id)
-            ->where('document_id', $document->id)
-            ->exists();
-
-        if ($exists) {
+        if (! $this->library->add($user, $document)) {
             return response()->json([
                 'status' => 'success',
                 'message' => 'Document is already in your library.',
             ]);
         }
-
-        UserLibrary::create([
-            'user_id' => $user->id,
-            'document_id' => $document->id,
-        ]);
 
         return response()->json([
             'status' => 'success',
@@ -165,9 +68,7 @@ class LibraryController extends Controller
     {
         $user = $request->user();
 
-        UserLibrary::where('user_id', $user->id)
-            ->where('document_id', $document->id)
-            ->delete();
+        $this->library->remove($user, $document);
 
         return response()->json([
             'status' => 'success',
@@ -175,19 +76,10 @@ class LibraryController extends Controller
         ]);
     }
 
-    public function bulkDestroy(Request $request): JsonResponse
+    public function bulkDestroy(BulkDestroyLibraryRequest $request): JsonResponse
     {
-        $request->validate([
-            'document_ids' => 'required|array|min:1',
-            'document_ids.*' => 'string|exists:documents,uuid',
-        ]);
-
         $user = $request->user();
-        $documentIds = Document::whereIn('uuid', $request->input('document_ids'))->pluck('id');
-
-        $deleted = UserLibrary::where('user_id', $user->id)
-            ->whereIn('document_id', $documentIds)
-            ->delete();
+        $deleted = $this->library->removeByUuids($user, $request->validated('document_ids'));
 
         return response()->json([
             'status' => 'success',
@@ -196,14 +88,10 @@ class LibraryController extends Controller
         ]);
     }
 
-    public function check(Request $request): JsonResponse
+    public function check(LibraryCheckRequest $request): JsonResponse
     {
         $user = $request->user();
-        $documentId = Document::where('uuid', $request->input('document_id'))->value('id');
-
-        $inLibrary = $documentId && UserLibrary::where('user_id', $user->id)
-            ->where('document_id', $documentId)
-            ->exists();
+        $inLibrary = $this->library->containsUuid($user, $request->validated('document_id'));
 
         return response()->json(['in_library' => $inLibrary]);
     }

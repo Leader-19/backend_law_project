@@ -21,7 +21,8 @@ interface ChunkResponse {
 
 interface CompleteResponse {
   message: string
-  document: Record<string, unknown>
+  status: 'queued'
+  document?: Record<string, unknown>
 }
 
 interface StatusResponse {
@@ -40,7 +41,7 @@ export interface UploadProgress {
   uploadedChunks: number
   totalChunks: number
   currentChunk: number
-  status: 'idle' | 'initializing' | 'uploading' | 'reassembling' | 'completed' | 'error' | 'cancelled'
+  status: 'idle' | 'initializing' | 'uploading' | 'reassembling' | 'queued' | 'completed' | 'error' | 'cancelled'
   error: string | null
   speed: number          // bytes per second
   estimatedTimeLeft: number // seconds
@@ -258,11 +259,11 @@ export function useChunkUpload() {
         },
       )
 
-      progress.value.status = 'completed'
+      progress.value.status = completeRes.status === 'queued' ? 'queued' : 'completed'
       progress.value.percent = 100
       onProgress?.(progress.value)
 
-      return completeRes.document
+      return completeRes.document ?? { status: completeRes.status }
     } catch (err: any) {
       if (err.name === 'AbortError' || progress.value.status === 'cancelled') {
         progress.value.status = 'cancelled'
@@ -425,11 +426,11 @@ export function useChunkUpload() {
         },
       )
 
-      progress.value.status = 'completed'
+      progress.value.status = completeRes.status === 'queued' ? 'queued' : 'completed'
       progress.value.percent = 100
       onProgress?.(progress.value)
 
-      return completeRes.document
+      return completeRes.document ?? { status: completeRes.status }
     } catch (err: any) {
       if (err.name === 'AbortError' || progress.value.status === 'cancelled') {
         progress.value.status = 'cancelled'

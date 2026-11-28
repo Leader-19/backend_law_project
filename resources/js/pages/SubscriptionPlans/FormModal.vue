@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
+import { ref, watch } from 'vue'
 import { useForm } from '@inertiajs/vue3'
-// import { Check, Plus, Search, X } from '@lucide/vue'
-import { Check, Plus, Search, X } from '@lucide/vue'
+import { Check, X } from '@lucide/vue'
+import PlanFeaturesEditor from '@/components/subscription-plans/PlanFeaturesEditor.vue'
+import PlanCategoryPicker from '@/components/subscription-plans/PlanCategoryPicker.vue'
 
 interface Plan {
     id?: number
@@ -27,17 +28,9 @@ const props = defineProps<{
 
 const emit = defineEmits(['update:open', 'saved'])
 
-const featureInput = ref('')
 const featuresList = ref<string[]>([])
 
 const selectedCategoryIds = ref<number[]>([])
-const categorySearch = ref('')
-
-const filteredCategories = computed(() => {
-    if (!categorySearch.value.trim()) return props.categories
-    const query = categorySearch.value.toLowerCase()
-    return props.categories.filter(c => c.title.toLowerCase().includes(query))
-})
 
 const form = useForm({
     name: '',
@@ -72,28 +65,7 @@ watch(() => props.plan, (newPlan) => {
         featuresList.value = []
         selectedCategoryIds.value = []
     }
-    categorySearch.value = ''
 }, { immediate: true })
-
-function addFeature() {
-    const trimmed = featureInput.value.trim()
-    if (trimmed && !featuresList.value.includes(trimmed)) {
-        featuresList.value.push(trimmed)
-        featureInput.value = ''
-    }
-}
-
-function removeFeature(index: number) {
-    featuresList.value.splice(index, 1)
-}
-
-function selectAllCategories() {
-    selectedCategoryIds.value = props.categories.map(c => c.id)
-}
-
-function deselectAllCategories() {
-    selectedCategoryIds.value = []
-}
 
 function submit() {
     form.features = featuresList.value
@@ -169,66 +141,8 @@ function submit() {
                     </div>
                 </div>
 
-                <!-- Features -->
-                <div>
-                    <label class="text-sm font-medium text-slate-700 dark:text-slate-200">Plan features</label>
-                    <div class="mt-1.5 flex gap-2">
-                        <input v-model="featureInput" type="text" placeholder="Add a feature, e.g. Priority support" @keydown.enter.prevent="addFeature"
-                            class="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-white dark:focus:ring-white" />
-                        <button type="button" @click="addFeature"
-                            class="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
-                            <Plus class="h-3.5 w-3.5" /> Add
-                        </button>
-                    </div>
-                    <div v-if="featuresList.length" class="mt-2 flex flex-wrap gap-1.5">
-                        <span v-for="(feat, idx) in featuresList" :key="idx"
-                            class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-2.5 pr-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                            {{ feat }}
-                            <button type="button" @click="removeFeature(idx)" class="text-slate-400 hover:text-red-500">
-                                <X class="h-3 w-3" />
-                            </button>
-                        </span>
-                    </div>
-                </div>
-
-                <!-- Category assignment -->
-                <div>
-                    <div class="flex items-center justify-between">
-                        <label class="text-sm font-medium text-slate-700 dark:text-slate-200">Assign categories</label>
-                        <div class="flex items-center gap-2 text-xs">
-                            <button type="button" @click="selectAllCategories" class="font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white">Select all</button>
-                            <span class="text-slate-300 dark:text-slate-600">|</span>
-                            <button type="button" @click="deselectAllCategories" class="font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white">Deselect all</button>
-                        </div>
-                    </div>
-                    <p class="mt-0.5 text-xs text-slate-400">Users on this plan can access documents in the categories you select.</p>
-
-                    <div class="relative mt-2 mb-2">
-                        <Search class="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                        <input v-model="categorySearch" type="text" placeholder="Search categories"
-                            class="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-9 text-sm outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-white dark:focus:ring-white" />
-                        <button v-if="categorySearch" @click="categorySearch = ''" class="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
-                            <X class="h-4 w-4" />
-                        </button>
-                    </div>
-
-                    <div class="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-700">
-                        <label v-for="cat in filteredCategories" :key="cat.id"
-                            class="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-slate-50 dark:hover:bg-slate-800">
-                            <input type="checkbox" :value="cat.id" v-model="selectedCategoryIds" class="sr-only" />
-                            <span class="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
-                                :class="selectedCategoryIds.includes(cat.id) ? 'border-slate-900 bg-slate-900 dark:border-white dark:bg-white' : 'border-slate-300 dark:border-slate-600'">
-                                <Check v-if="selectedCategoryIds.includes(cat.id)" class="h-3 w-3 text-white dark:text-slate-900" />
-                            </span>
-                            <span class="text-sm text-slate-700 dark:text-slate-300">{{ cat.title }}</span>
-                            <span v-if="cat.parent_id" class="text-xs text-slate-400">— sub</span>
-                        </label>
-                        <p v-if="!filteredCategories.length" class="py-2 text-center text-xs italic text-slate-400">No categories match your search.</p>
-                    </div>
-                    <p v-if="selectedCategoryIds.length" class="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                        {{ selectedCategoryIds.length }} {{ selectedCategoryIds.length === 1 ? 'category' : 'categories' }} selected
-                    </p>
-                </div>
+                <PlanFeaturesEditor v-model="featuresList" />
+                <PlanCategoryPicker v-model="selectedCategoryIds" :categories="categories" />
 
                 <label class="flex cursor-pointer items-center gap-2.5 pt-1">
                     <input v-model="form.is_active" type="checkbox" class="sr-only" />

@@ -2,33 +2,22 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
+use App\Http\Requests\Roles\RoleIndexRequest;
+use App\Http\Requests\Roles\SaveRoleRequest;
+use App\Services\Roles\RolesService;
 use Inertia\Inertia;
-use Spatie\Permission\Models\Permission;
-use Spatie\Permission\Models\Role;
 
 class RoleController extends Controller
 {
+    public function __construct(private readonly RolesService $roles) {}
     /**
      * Display a listing of the resource.
      */
-    public function index(Request $request)
+    public function index(RoleIndexRequest $request)
     {
-        $perPage = min(max((int) $request->integer('per_page', 15), 5), 100);
-        $search = trim((string) $request->query('search', ''));
-
-        $query = Role::with('permissions');
-
-        if ($search !== '') {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhereHas('permissions', function ($pq) use ($search) {
-                        $pq->where('name', 'like', "%{$search}%");
-                    });
-            });
-        }
-
-        $roles = $query->orderBy('name')->paginate($perPage)->withQueryString();
+        $perPage = (int) $request->validated('per_page', 15);
+        $search = trim((string) $request->validated('search', ''));
+        $roles = $this->roles->paginate($perPage, $search);
 
         return Inertia::render('Roles/Index', [
             'roles' => $roles->getCollection()->map(fn ($role) => [
@@ -51,23 +40,16 @@ class RoleController extends Controller
     public function create()
     {
         return Inertia::render('Roles/Create', [
-            'permissions' => Permission::pluck('name')->all(),
+            'permissions' => $this->roles->permissionNames(),
         ]);
     }
 
     /**
      * Store a newly created resource in storage.
      */
-    public function store(Request $request)
+    public function store(SaveRoleRequest $request)
     {
-        $request->validate([
-            'name' => ['required', 'string', 'max:255', 'unique:roles,name'],
-            'permissions' => ['required', 'array', 'min:1'],
-            'permissions.*' => ['string', 'exists:permissions,name'],
-        ]);
-
-        $role = Role::create(['name' => $request->name]);
-        $role->syncPermissions($request->permissions);
+        $this->roles->create($request->validated());
 
         return to_route('roles.index');
 
@@ -78,7 +60,7 @@ class RoleController extends Controller
      */
     public function show(string $id)
     {
-        $role = Role::find($id);
+        $role = $this->roles->find($id);
 
         return Inertia::render('Roles/Show', [
             'role' => $role,
@@ -91,31 +73,22 @@ class RoleController extends Controller
      */
     public function edit(string $id)
     {
-        $role = Role::find($id);
+        $role = $this->roles->find($id);
 
         return Inertia::render('Roles/Edit', [
             'role' => $role,
             'rolePermissions' => $role->permissions()->pluck('name')->all(),
-            'permissions' => Permission::pluck('name')->all(),
+            'permissions' => $this->roles->permissionNames(),
         ]);
     }
 
     /**
      * Update the specified resource in storage.
      */
-    public function update(Request $request, string $id)
+    public function update(SaveRoleRequest $request, string $id)
     {
-        $request->validate([
-            'name' => ['required', 'string', 'max:255', 'unique:roles,name,'.$id],
-            'permissions' => ['required', 'array', 'min:1'],
-            'permissions.*' => ['string', 'exists:permissions,name'],
-        ]);
-
-        $role = Role::findOrFail($id);
-
-        $role->name = $request->name;
-        $role->save();
-        $role->syncPermissions($request->permissions);
+        $role = $this->roles->find($id);
+        $this->roles->update($role, $request->validated());
 
         return to_route('roles.index');
     }
@@ -125,8 +98,9 @@ class RoleController extends Controller
      */
     public function destroy(string $id)
     {
-        $this->authorize('delete', [Role::class, $id]);
-        Role::destroy($id);
+        $role = $this->roles->find($id);
+        $this->authorize('delete', $role);
+        $this->roles->delete($role);
 
         return to_route('roles.index');
     }

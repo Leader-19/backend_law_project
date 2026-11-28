@@ -2,27 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\Users\BulkUserApprovalRequest;
+use App\Http\Requests\Users\RejectUserRequest;
+use App\Http\Requests\Users\UserApprovalIndexRequest;
 use App\Models\User;
+use App\Services\Users\UserApprovalService;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class UserApprovalController extends Controller
 {
-    public function index(Request $request): Response
+    public function __construct(private readonly UserApprovalService $approvals) {}
+
+    public function index(UserApprovalIndexRequest $request): Response
     {
-        $status = $request->query('status', 'pending');
-
-        $query = User::query();
-
-        if ($status !== 'all') {
-            $query->where('status', $status);
-        }
-
-        $users = $query->with('roles')
-            ->latest()
-            ->paginate(15);
+        $status = $request->validated('status', 'pending');
+        $users = $this->approvals->paginate($status);
 
         return Inertia::render('Users/UserApproval', [
             'users' => $users,
@@ -32,81 +28,42 @@ class UserApprovalController extends Controller
 
     public function approve(User $user): RedirectResponse
     {
-        abort_unless($user->status === User::STATUS_PENDING, 422, 'Only pending users can be approved.');
-
-        $user->update([
-            'status' => User::STATUS_APPROVED,
-            'approved_at' => now(),
-            'rejection_reason' => null,
-        ]);
+        $this->approvals->approve($user);
 
         return back()->with('success', "User {$user->name} has been approved.");
     }
 
-    public function reject(Request $request, User $user): RedirectResponse
+    public function reject(RejectUserRequest $request, User $user): RedirectResponse
     {
-        abort_unless($user->status === User::STATUS_PENDING, 422, 'Only pending users can be rejected.');
-
-        $request->validate([
-            'rejection_reason' => 'nullable|string|max:500',
-        ]);
-
-        $user->update([
-            'status' => User::STATUS_REJECTED,
-            'rejection_reason' => $request->input('rejection_reason'),
-        ]);
+        $this->approvals->reject($user, $request->validated('rejection_reason'));
 
         return back()->with('success', "User {$user->name} has been rejected.");
     }
 
     public function deactivate(User $user): RedirectResponse
     {
-        abort_unless($user->status === User::STATUS_APPROVED, 422, 'Only approved users can be deactivated.');
-
-        $user->update(['status' => User::STATUS_INACTIVE]);
+        $this->approvals->deactivate($user);
 
         return back()->with('success', "User {$user->name} has been deactivated.");
     }
 
     public function activate(User $user): RedirectResponse
     {
-        abort_unless($user->status === User::STATUS_INACTIVE, 422, 'Only inactive users can be activated.');
-
-        $user->update([
-            'status' => User::STATUS_APPROVED,
-            'approved_at' => $user->approved_at ?? now(),
-        ]);
+        $this->approvals->activate($user);
 
         return back()->with('success', "User {$user->name} has been activated.");
     }
 
-    public function bulkApprove(Request $request): RedirectResponse
+    public function bulkApprove(BulkUserApprovalRequest $request): RedirectResponse
     {
-        $request->validate([
-            'ids' => 'required|array',
-            'ids.*' => 'exists:users,id',
-        ]);
-
-        User::whereIn('id', $request->input('ids'))
-            ->where('status', User::STATUS_PENDING)
-            ->update([
-                'status' => User::STATUS_APPROVED,
-                'approved_at' => now(),
-            ]);
+        $this->approvals->bulkApprove($request->validated('ids'));
 
         return back()->with('success', 'Selected users have been approved.');
     }
 
-    public function bulkReject(Request $request): RedirectResponse
+    public function bulkReject(BulkUserApprovalRequest $request): RedirectResponse
     {
-        $request->validate([
-            'ids' => 'required|array',
-            'ids.*' => 'exists:users,id',
-        ]);
-
-        User::whereIn('id', $request->input('ids'))
-            ->where('status', User::STATUS_PENDING)
-            ->update(['status' => User::STATUS_REJECTED]);
+        $this->approvals->bulkReject($request->validated('ids'));
 
         return back()->with('success', 'Selected users have been rejected.');
     }

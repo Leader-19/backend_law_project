@@ -27,6 +27,7 @@ spec:
     spec:
       imagePullSecrets:
         - name: ghcr-secret
+      terminationGracePeriodSeconds: 3700
 
       initContainers:
         - name: copy-app-files
@@ -60,6 +61,34 @@ spec:
           envFrom:
             - secretRef:
                 name: laravel-secrets
+              env:
+            # Database configuration
+            - name: DB_CONNECTION
+              value: "mysql"
+
+            # Session configuration
+            - name: SESSION_DRIVER
+              value: "database"
+            - name: SESSION_CONNECTION
+              value: "mysql"
+
+            # Queue configuration
+            - name: QUEUE_CONNECTION
+              value: "redis"
+
+            # Redis configuration
+            - name: REDIS_CLIENT
+              value: "phpredis"
+            - name: REDIS_HOST
+              value: "redis"
+            - name: REDIS_PORT
+              value: "6379"
+            - name: REDIS_QUEUE_RETRY_AFTER
+              value: "3700"
+
+            # Cache configuration
+            - name: CACHE_STORE
+              value: "redis"
           resources:
             requests:
               cpu: 250m

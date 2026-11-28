@@ -2,12 +2,14 @@
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { Notebook, Plus, Pencil, Trash2, Eye, Search, X } from '@lucide/vue';
+import { Notebook, Plus, Search, X } from '@lucide/vue';
 import { route } from 'ziggy-js';
 import { can } from '@/lib/can';
 import ConfirmModal from '@/components/ConfirmModal.vue';
 import DataTable from '@/components/ui/data-table/DataTable.vue';
 import { ref, computed } from 'vue';
+import RolePermissionBadges from '@/components/roles/RolePermissionBadges.vue';
+import RoleRowActions from '@/components/roles/RoleRowActions.vue';
 
 interface Permission {
     id?: number;
@@ -173,36 +175,11 @@ function clearSearch() {
                 </template>
 
                 <template #permissions="{ item }">
-                    <div class="flex flex-wrap gap-1.5 max-w-lg">
-                        <span
-                            v-for="(permission, pIdx) in (Array.isArray(item.permissions) ? item.permissions : []).slice(0, 4)"
-                            :key="pIdx"
-                            class="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                        >
-                            {{ permission.name }}
-                        </span>
-                        <span
-                            v-if="(Array.isArray(item.permissions) ? item.permissions : []).length > 4"
-                            class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-                        >
-                            +{{ (Array.isArray(item.permissions) ? item.permissions : []).length - 4 }} more
-                        </span>
-                        <span v-if="!(Array.isArray(item.permissions) ? item.permissions : []).length" class="text-xs text-slate-400 italic">No permissions</span>
-                    </div>
+                    <RolePermissionBadges :permissions="Array.isArray(item.permissions) ? item.permissions : []" />
                 </template>
 
                 <template #actions="{ item }">
-                    <div class="flex items-center justify-end gap-2">
-                        <Link :href="route('roles.show', item.id)" class="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 transition-colors" title="View Role">
-                            <Eye class="h-4 w-4" />
-                        </Link>
-                        <Link v-if="can('roles.edit')" :href="route('roles.edit', item.id)" class="rounded-lg p-2 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors" title="Edit Role">
-                            <Pencil class="h-4 w-4" />
-                        </Link>
-                        <button v-if="can('roles.delete')" type="button" @click="deleteRole(item.id, item.name)" class="rounded-lg p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors" title="Delete Role">
-                            <Trash2 class="h-4 w-4" />
-                        </button>
-                    </div>
+                    <RoleRowActions :role="item" @delete="deleteRole" />
                 </template>
 
                 <template #empty>

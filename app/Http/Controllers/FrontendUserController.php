@@ -2,35 +2,28 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ActivityLog;
-use App\Models\Category;
-use App\Models\SubscriptionPlan;
 use App\Models\User;
-use App\Models\UserSubscription;
+use App\Http\Requests\Users\AssignFrontendUserPlanRequest;
+use App\Http\Requests\Users\FrontendUserCategoriesIndexRequest;
+use App\Http\Requests\Users\FrontendUserIndexRequest;
+use App\Http\Requests\Users\StoreFrontendUserCategoriesRequest;
+use App\Http\Requests\Users\UpdateFrontendUserRequest;
+use App\Services\Users\FrontendUsersService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
-use Spatie\Permission\Models\Role;
 
 class FrontendUserController extends Controller
 {
-    public function index(Request $request)
+    public function __construct(private readonly FrontendUsersService $users) {}
+
+    public function index(FrontendUserIndexRequest $request)
     {
         $this->authorize('viewAny', User::class);
 
-        $perPage = min(max((int) $request->integer('per_page', 10), 5), 100);
-        $search = trim((string) $request->query('search', ''));
+        $perPage = $request->validated('per_page', 10);
+        $search = trim((string) $request->validated('search', ''));
 
-        $users = User::query()
-            ->where('registration_source', 'frontend')
-            ->when($search !== '', fn ($query) => $query->where(fn ($q) => $q
-                ->where('name', 'like', "%{$search}%")
-                ->orWhere('email', 'like', "%{$search}%")))
-            ->with('roles')
-            ->orderByDesc('created_at')
-            ->paginate($perPage)
-            ->withQueryString()
+        $users = $this->users->paginate($perPage, $search)
             ->through(function ($user) {
                 return [
                     'id' => $user->id,
@@ -56,10 +49,7 @@ class FrontendUserController extends Controller
 
     public function show(Request $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')
-            ->with(['roles', 'categoryPermissions'])
-            ->with('activeSubscriptions.plan')
-            ->findOrFail($id);
+        $user = $this->users->find($id, ['roles', 'categoryPermissions', 'activeSubscriptions.plan']);
 
         $this->authorize('view', $user);
 
@@ -71,9 +61,7 @@ class FrontendUserController extends Controller
                 'avatar_url' => $user->avatar_url,
                 'roles' => $user->roles->pluck('name'),
                 'registration_source' => $user->registration_source,
-                'categories' => $user->categoryPermissions()
-                    ->withPivot('permission')
-                    ->get()
+                'categories' => $user->categoryPermissions
                     ->map(fn ($cat) => [
                         'id' => $cat->id,
                         'title' => $cat->title,
@@ -103,48 +91,24 @@ class FrontendUserController extends Controller
 
     public function edit(Request $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id, ['roles']);
         $this->authorize('update', $user);
 
         return Inertia::render('Users/FrontendUpdate', [
             'user' => $user,
-            'userRoles' => $user->roles()->pluck('name')->all(),
-            'roles' => Role::pluck('name')->all(),
+            'userRoles' => $user->roles->pluck('name')->all(),
+            'roles' => $this->users->roleNames(),
         ]);
     }
 
-    public function update(Request $request, string $id)
+    public function update(UpdateFrontendUserRequest $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id);
         $this->authorize('update', $user);
 
-        $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email,'.$id],
-            'password' => ['nullable', 'string', 'min:8'],
-            'roles' => ['nullable', 'array'],
-            'roles.*' => ['string', 'exists:roles,name'],
-        ]);
+        $validated = $request->validated();
 
-        $roles = (array) $request->roles;
-        $grantsAdmin = in_array('Admin', $roles, true) || in_array('Super Admin', $roles, true);
-        abort_if($grantsAdmin && ! $request->user()->hasRole('Admin'), 403, 'Only administrators can grant the Admin role.');
-
-        $user->name = $request->name;
-        $user->email = $request->email;
-
-        if ($request->password) {
-            $user->password = Hash::make($request->password);
-        }
-
-        $user->save();
-
-        if ($request->has('roles')) {
-            if ($grantsAdmin) {
-                $roles = Role::pluck('name')->all();
-            }
-            $user->syncRoles($roles);
-        }
+        $this->users->update($user, $validated, $request->user()->hasRole('Admin'));
 
         return to_route('frontend-users.index')
             ->with('success', 'Frontend user updated successfully!');
@@ -152,35 +116,22 @@ class FrontendUserController extends Controller
 
     public function destroy(string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id);
         $this->authorize('delete', $user);
-        $user->delete();
+        $this->users->delete($user);
 
         return to_route('frontend-users.index')
             ->with('success', 'Frontend user deleted successfully!');
     }
 
-    public function categories(Request $request, string $id)
+    public function categories(FrontendUserCategoriesIndexRequest $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id);
         $this->authorize('view', $user);
-        $perPage = min(max((int) $request->integer('per_page', 10), 5), 100);
+        $perPage = $request->validated('per_page', 10);
 
-        $assignedCategories = $user->categoryPermissions()
-            ->withPivot('permission')
-            ->orderBy('title')
-            ->paginate($perPage)
-            ->withQueryString()
-            ->through(function ($cat) {
-                return [
-                    'id' => $cat->id,
-                    'title' => $cat->title,
-                    'description' => $cat->description,
-                    'permission' => $cat->pivot->permission,
-                ];
-            });
-
-        $allCategories = Category::orderBy('title')->get(['id', 'title', 'description']);
+        $categoryData = $this->users->categoriesFor($user, $perPage);
+        $assignedCategories = $categoryData['assigned'];
 
         return Inertia::render('Users/FrontendCategories', [
             'user' => [
@@ -189,7 +140,7 @@ class FrontendUserController extends Controller
                 'email' => $user->email,
             ],
             'assignedCategories' => $assignedCategories->items(),
-            'allCategories' => $allCategories,
+            'allCategories' => $categoryData['all'],
             'availablePermissions' => ['view', 'create', 'edit', 'delete', 'manage'],
             'pagination' => [
                 'current_page' => $assignedCategories->currentPage(),
@@ -201,17 +152,12 @@ class FrontendUserController extends Controller
         ]);
     }
 
-    public function storeCategories(Request $request, string $id)
+    public function storeCategories(StoreFrontendUserCategoriesRequest $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id);
         $this->authorize('assignCategories', $user);
 
-        $validated = $request->validate([
-            'assignments' => ['required', 'array', 'min:1', 'max:100'],
-            'assignments.*.category_id' => ['required', 'integer', 'distinct', 'exists:categories,id'],
-            'assignments.*.permissions' => ['required', 'array', 'min:1'],
-            'assignments.*.permissions.*' => ['required', 'string', 'distinct', 'in:view,create,edit,delete,manage'],
-        ]);
+        $validated = $request->validated();
 
         if (! $request->user()->hasRole('Admin')) {
             abort_if(
@@ -221,18 +167,7 @@ class FrontendUserController extends Controller
             );
         }
 
-        DB::transaction(function () use ($user, $validated) {
-            foreach ($validated['assignments'] as $assignment) {
-                $category = Category::findOrFail($assignment['category_id']);
-                $category->users()->syncWithoutDetaching([
-                    $user->id => ['permission' => implode(',', $assignment['permissions'])],
-                ]);
-            }
-
-            ActivityLog::record('categories_assigned', 'Categories assigned to '.$user->name, $user, [
-                'assignment_count' => count($validated['assignments']),
-            ]);
-        });
+        $this->users->assignCategories($user, $validated['assignments']);
 
         return to_route('frontend-users.categories', $user->id)
             ->with('success', 'Categories assigned successfully!');
@@ -240,63 +175,29 @@ class FrontendUserController extends Controller
 
     public function removeCategory(Request $request, string $userId, string $categoryId)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($userId);
+        $user = $this->users->find($userId);
         $this->authorize('assignCategories', $user);
-        $category = Category::findOrFail($categoryId);
-        $category->users()->detach($user->id);
+        $category = $this->users->findCategory($categoryId);
+        $this->users->removeCategory($user, $category);
 
         return to_route('frontend-users.categories', $user->id)
             ->with('success', 'Category removed successfully!');
     }
 
-    public function assignPlan(Request $request, string $id)
+    public function assignPlan(AssignFrontendUserPlanRequest $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id);
         $this->authorize('assignPlan', $user);
 
-        $validated = $request->validate([
-            'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
-            'subscription_id' => ['nullable', 'integer'],
-            'status' => ['nullable', 'string', 'in:active,cancelled,expired,pending'],
-            'starts_at' => ['nullable', 'date'],
-            'ends_at' => ['nullable', 'date'],
-        ]);
+        $validated = $request->validated();
 
-        $plan = SubscriptionPlan::findOrFail($validated['subscription_plan_id']);
+        $plan = $this->users->findPlan($validated['subscription_plan_id']);
+        $updated = $this->users->assignPlan($user, $plan, $validated);
 
-        if ($request->has('subscription_id')) {
-            $subscription = UserSubscription::where('user_id', $user->id)
-                ->where('id', $validated['subscription_id'] ?? $request->subscription_id)
-                ->firstOrFail();
-
-            $subscription->update([
-                'subscription_plan_id' => $plan->id,
-                'status' => $validated['status'] ?? $subscription->status,
-                'starts_at' => $validated['starts_at'] ?? $subscription->starts_at,
-                'ends_at' => $validated['ends_at'] ?? ($plan->duration_days ? now()->addDays($plan->duration_days) : null),
-            ]);
-
-            // Auto-assign plan's default categories to the user
-            $this->syncPlanCategoriesToUser($user, $plan);
-
+        if ($updated) {
             return to_route('frontend-users.show', $user->id)
                 ->with('success', 'Subscription updated successfully!');
         }
-
-        DB::transaction(function () use ($user, $plan, $validated) {
-            $status = $validated['status'] ?? 'active';
-
-            UserSubscription::create([
-                'user_id' => $user->id,
-                'subscription_plan_id' => $plan->id,
-                'status' => $status,
-                'starts_at' => $validated['starts_at'] ?? now(),
-                'ends_at' => $validated['ends_at'] ?? ($plan->duration_days ? now()->addDays($plan->duration_days) : null),
-            ]);
-
-            // Auto-assign plan's default categories to the user
-            $this->syncPlanCategoriesToUser($user, $plan);
-        });
 
         return to_route('frontend-users.show', $user->id)
             ->with('success', 'Plan assigned successfully!');
@@ -304,38 +205,13 @@ class FrontendUserController extends Controller
 
     public function cancelPlan(Request $request, string $id)
     {
-        $user = User::where('registration_source', 'frontend')->findOrFail($id);
+        $user = $this->users->find($id);
         $this->authorize('assignPlan', $user);
 
-        $subscription = UserSubscription::where('user_id', $user->id)
-            ->where('status', 'active')
-            ->latest()
-            ->firstOrFail();
-
-        $subscription->update([
-            'status' => 'cancelled', 'cancelled_at' => now(),
-        ]);
+        $this->users->cancelPlan($user);
 
         return to_route('frontend-users.show', $user->id)
             ->with('success', 'Subscription cancelled successfully!');
     }
 
-    /**
-     * Sync a plan's default categories to a user with 'view' permission.
-     */
-    private function syncPlanCategoriesToUser(User $user, SubscriptionPlan $plan): void
-    {
-        $planCategories = $plan->categories;
-
-        foreach ($planCategories as $category) {
-            // Only add if the user doesn't already have a permission on this category
-            $existing = $category->users()
-                ->where('user_id', $user->id)
-                ->first();
-
-            if (! $existing) {
-                $category->users()->attach($user->id, ['permission' => 'view']);
-            }
-        }
-    }
 }

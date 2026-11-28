@@ -2,9 +2,11 @@
 import AppLayout from '@/layouts/AppLayout.vue'
 import { Head, router } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
-import { ArrowLeft, Clock, CheckCircle } from '@lucide/vue'
+import { ArrowLeft, Clock } from '@lucide/vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { type BreadcrumbItem } from '@/types'
+import QuizQuestionPanel from '@/components/quizzes/QuizQuestionPanel.vue'
+import QuizQuestionNavigation from '@/components/quizzes/QuizQuestionNavigation.vue'
 
 interface QuizOption {
     id: number
@@ -44,22 +46,6 @@ const isSubmitting = ref(false)
 const totalQuestions = computed(() => props.quiz.questions.length)
 const question = computed(() => props.quiz.questions[currentQuestion.value])
 const isLastQuestion = computed(() => currentQuestion.value === totalQuestions.value - 1)
-
-function selectOption(questionId: number, optionId: number) {
-    if (!answers.value[questionId]) {
-        answers.value[questionId] = []
-    }
-    const idx = answers.value[questionId].indexOf(optionId)
-    if (idx > -1) {
-        answers.value[questionId].splice(idx, 1)
-    } else {
-        answers.value[questionId].push(optionId)
-    }
-}
-
-function isSelected(questionId: number, optionId: number): boolean {
-    return answers.value[questionId]?.includes(optionId) ?? false
-}
 
 function nextQuestion() {
     if (currentQuestion.value < totalQuestions.value - 1) {
@@ -169,61 +155,14 @@ onUnmounted(() => {
                 </div>
             </div>
 
-            <!-- Question Navigation Dots -->
-            <div class="flex flex-wrap gap-2 mb-6">
-                <button
-                    v-for="(q, index) in quiz.questions"
-                    :key="q.id"
-                    @click="goToQuestion(index)"
-                    :class="[
-                        'w-8 h-8 rounded-full text-xs font-medium transition',
-                        index === currentQuestion
-                            ? 'bg-blue-600 text-white'                        :answers[q.id]?.length > 0
-                                ? 'bg-green-100 text-green-700 border border-green-300'
-                                : 'bg-gray-100 text-gray-500 border border-gray-300 hover:bg-gray-200'
-                    ]"
-                >
-                    {{ index + 1 }}
-                </button>
-            </div>
+            <QuizQuestionNavigation
+                :questions="quiz.questions"
+                :current-index="currentQuestion"
+                :answers="answers"
+                @navigate="goToQuestion"
+            />
 
-            <!-- Question -->
-            <div v-if="question" class="bg-white border border-gray-200 rounded-lg p-6 mb-4">
-                <h2 class="text-lg font-semibold text-gray-900 mb-1">{{ question.question }}</h2>
-                <p class="text-xs text-gray-400 mb-1 capitalize">{{ question.type.replace('_', ' ') }}</p>
-                <p class="text-xs text-blue-500 mb-4">Select all that apply</p>
-
-                <div class="space-y-3">
-                    <button
-                        v-for="option in question.options"
-                        :key="option.id"
-                        @click="selectOption(question.id, option.id)"
-                        :class="[
-                            'w-full text-left p-4 rounded-lg border-2 transition',
-                            isSelected(question.id, option.id)
-                                ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                : 'border-gray-200 hover:border-gray-300 text-gray-700'
-                        ]"
-                    >
-                        <div class="flex items-center gap-3">
-                            <div
-                                :class="[
-                                    'w-5 h-5 rounded border-2 flex items-center justify-center flex-shrink-0',
-                                    isSelected(question.id, option.id)
-                                        ? 'border-blue-600 bg-blue-600'
-                                        : 'border-gray-300'
-                                ]"
-                            >
-                                <CheckCircle
-                                    v-if="isSelected(question.id, option.id)"
-                                    class="w-3 h-3 text-white"
-                                />
-                            </div>
-                            <span>{{ option.option_text }}</span>
-                        </div>
-                    </button>
-                </div>
-            </div>
+            <QuizQuestionPanel v-if="question" v-model="answers" :question="question" />
 
             <!-- Navigation Buttons -->
             <div class="flex justify-between">

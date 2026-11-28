@@ -3,7 +3,10 @@
 namespace App\Services\Categories;
 
 use App\Interfaces\Categories\CategoriesInterface;
-use Illuminate\Support\Facades\Auth;
+use App\Models\Category;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
+use App\Support\CategoryCache;
 
 class CategoriesService
 {
@@ -34,15 +37,54 @@ class CategoriesService
         return $this->repo->getChildren($parentId);
     }
 
-    public function store($request)
+    public function paginateVisible(int $perPage, array $parentIds, ?array $viewableIds): LengthAwarePaginator
     {
-        return $this->repo->store([
-            'title' => $request->title,
-            'description' => $request->description,
-            'user_id' => Auth::id(),
-            'parent_id' => $request->parent_id ?? null,
-            'access_type' => $request->access_type,
-        ]);
+        return $this->repo->paginateVisible($perPage, $parentIds, $viewableIds);
+    }
+
+    public function parents(?array $viewableIds): Collection
+    {
+        return $this->repo->parents($viewableIds);
+    }
+
+    public function detailData(Category $category, ?array $viewableIds): array
+    {
+        return $this->repo->detailData($category, $viewableIds);
+    }
+
+    public function dashboardData(Category $category, int $userId, bool $isAdmin): array
+    {
+        return $this->repo->dashboardData($category, $userId, $isAdmin);
+    }
+
+    public function parentCandidates(array $excludedIds): Collection
+    {
+        return $this->repo->parentCandidates($excludedIds);
+    }
+
+    public function descendantIds(int $categoryId): array
+    {
+        return $this->repo->descendantIds($categoryId);
+    }
+
+    public function findMany(array $ids): Collection
+    {
+        return $this->repo->findMany($ids);
+    }
+
+    public function userPermissionsForCategories(int $userId, array $categoryIds): array
+    {
+        return $this->repo->userPermissionsForCategories($userId, $categoryIds);
+    }
+
+    public function clearCaches(): void
+    {
+        CategoryCache::invalidate();
+    }
+
+    public function store(array $data, int $userId)
+    {
+        return $this->repo->store($data + ['user_id' => $userId]);
     }
 
     public function find($id)
@@ -50,13 +92,11 @@ class CategoriesService
         return $this->repo->find($id);
     }
 
-    public function update($request, $id)
+    public function update(array $data, $id)
     {
-        return $this->repo->update($id, [
-            'title' => $request->title,
-            'description' => $request->description,
-            'parent_id' => $request->parent_id ?? null,
-            'access_type' => $request->access_type,
+        return $this->repo->update($id, $data + [
+            'description' => null,
+            'parent_id' => null,
         ]);
     }
 

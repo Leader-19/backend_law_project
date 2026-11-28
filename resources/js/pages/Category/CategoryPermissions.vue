@@ -5,6 +5,7 @@ import { route } from 'ziggy-js'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import { ref } from 'vue'
 import { Eye, Pencil, Trash2 } from '@lucide/vue'
+import CategoryUserAssignmentForm from '@/components/category/CategoryUserAssignmentForm.vue'
 
 type Person = { id: number; name: string; email: string; permission?: string }
 type Team = { id: number; name: string; permission?: string }
@@ -28,46 +29,7 @@ const removingTeam = ref<Team | null>(null)
 
 const selectedUsers = ref<Record<number, string[]>>({})
 
-function toggleUser(userId: number) {
-    if (!selectedUsers.value[userId]) {
-        selectedUsers.value[userId] = ['view']
-    } else {
-        delete selectedUsers.value[userId]
-    }
-}
-
-function togglePermission(userId: number, permission: string) {
-    if (!selectedUsers.value[userId]) {
-        selectedUsers.value[userId] = ['view']
-    }
-    const perms = selectedUsers.value[userId]
-    const index = perms.indexOf(permission)
-    if (index > -1) {
-        perms.splice(index, 1)
-        if (perms.length === 0) {
-            delete selectedUsers.value[userId]
-        }
-    } else {
-        perms.push(permission)
-    }
-}
-
-function isChecked(userId: number) {
-    return !!selectedUsers.value[userId]
-}
-
-function isPermissionChecked(userId: number, permission: string) {
-    return selectedUsers.value[userId]?.includes(permission) || false
-}
-
-function assignSelectedUsers() {
-    const assignments = Object.entries(selectedUsers.value).map(([userId, permissions]) => ({
-        user_id: Number(userId),
-        permissions,
-    }))
-
-    if (assignments.length === 0) return
-
+function assignSelectedUsers(assignments: Array<{ user_id: number; permissions: string[] }>) {
     router.post(route('categories.permissions.store', props.category.id), { assignments }, {
         onSuccess: () => {
             selectedUsers.value = {}
@@ -127,42 +89,12 @@ function parsePermissions(permissionStr: string | undefined): string[] {
             </section>
 
             <section class="grid gap-6 lg:grid-cols-2">
-                <form class="rounded-[5px] border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900" @submit.prevent="assignSelectedUsers">
-                    <h2 class="font-semibold">Assign users</h2>
-                    <p class="mt-1 text-xs text-slate-500">Check users to assign, then select permissions and save.</p>
-                    <div class="mt-4 max-h-80 overflow-y-auto space-y-2">
-                        <div v-for="user in allUsers.data" :key="user.id" class="flex items-center justify-between rounded-lg border border-slate-200 p-3 dark:border-slate-700">
-                            <label class="flex items-center gap-3 cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    :checked="isChecked(user.id)"
-                                    @change="toggleUser(user.id)"
-                                    class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-800"
-                                />
-                                <div>
-                                    <div class="text-sm font-medium text-slate-900 dark:text-white">{{ user.name }}</div>
-                                    <div class="text-xs text-slate-500">{{ user.email }}</div>
-                                </div>
-                            </label>
-                            <div v-if="isChecked(user.id)" class="flex flex-wrap gap-2">
-                                <label v-for="permission in permissions" :key="permission" class="flex items-center gap-1 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        :checked="isPermissionChecked(user.id, permission)"
-                                        @change="togglePermission(user.id, permission)"
-                                        class="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600 dark:bg-slate-800"
-                                    />
-                                    <span class="text-xs text-slate-600 dark:text-slate-400">{{ permission }}</span>
-                                </label>
-                            </div>
-                        </div>
-                        <p v-if="!allUsers.data.length" class="text-sm text-slate-400 text-center py-4">No available users.</p>
-                    </div>
-                    <div class="mt-4 flex items-center justify-between">
-                        <span class="text-xs text-slate-500">{{ allUsers.total }} available users</span>
-                        <button type="submit" :disabled="Object.keys(selectedUsers).length === 0" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Save selected</button>
-                    </div>
-                </form>
+                <CategoryUserAssignmentForm
+                    v-model="selectedUsers"
+                    :users="allUsers"
+                    :permissions="permissions"
+                    @submit="assignSelectedUsers"
+                />
                 <form class="rounded-[5px] border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900" @submit.prevent="assignTeam">
                     <h2 class="font-semibold">Add a team</h2>
                     <div class="mt-4 grid gap-3 sm:grid-cols-2"><select v-model="teamForm.role_id" required class="rounded-lg border p-2 dark:bg-slate-800"><option value="">Select team / role</option><option v-for="team in availableTeams" :key="team.id" :value="team.id">{{ team.name }}</option></select><select v-model="teamForm.permission" class="rounded-lg border p-2 dark:bg-slate-800"><option v-for="permission in permissions" :key="permission" :value="permission">{{ permission }}</option></select></div>

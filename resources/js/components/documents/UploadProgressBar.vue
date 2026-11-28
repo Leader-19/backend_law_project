@@ -17,7 +17,9 @@ const statusText = computed(() => {
         case 'uploading':
             return `Uploading chunk ${props.progress.currentChunk}/${props.progress.totalChunks}…`
         case 'reassembling':
-            return 'Assembling file on server…'
+            return 'Preparing file for background processing…'
+        case 'queued':
+            return 'Upload received and queued for processing.'
         case 'completed':
             return 'Upload complete!'
         case 'error':

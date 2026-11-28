@@ -3,20 +3,18 @@ import AppLayout from '@/layouts/AppLayout.vue'
 import { Head, Link, router, useForm } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
 import {
-    FileText,
     Plus,
-    Pencil,
     Trash2,
     Upload
 } from '@lucide/vue'
 import { type BreadcrumbItem } from '@/types'
 import { computed, ref } from 'vue'
 import { can } from '@/lib/can'
-import DataTable from '@/components/ui/data-table/DataTable.vue'
 import DocumentFormDialog from '@/components/DocumentFormDialog.vue'
 import DocumentEditDialog from '@/components/DocumentEditDialog.vue'
 import DocumentSearchBar from '@/components/documents/DocumentSearchBar.vue'
 import CategoryPicker from '@/components/CategoryPicker.vue'
+import DocumentIndexTable from '@/components/documents/DocumentIndexTable.vue'
 
 interface Document {
     id: number
@@ -291,86 +289,17 @@ function handleSearch() {
                 </template>
             </DocumentFormDialog>
 
-            <DataTable
-                :data="props.documents"
+            <DocumentIndexTable
+                v-model:selected-ids="selectedIds"
+                :documents="props.documents"
                 :pagination="props.pagination"
-                :columns="['select', 'stt', 'doc_name', 'doc_title', 'image', 'doc_upload', 'description', 'actions']"
-                class="mt-3"
+                :is-all-selected="isAllSelected"
                 @page-change="changePage"
                 @per-page-change="changeItemsPerPage"
-            >
-                <template #header-select>
-                    <input type="checkbox" :checked="isAllSelected" @change="toggleSelectAll" aria-label="Select all documents" />
-                </template>
-                <template #select="{ item }">
-                    <input v-model="selectedIds" type="checkbox" :value="item.id" :aria-label="`Select ${item.doc_name}`" />
-                </template>
-                <template #header-stt>លរ</template>
-                <template #header-doc_name>ឈ្មោះ​ ឯកសារ</template>
-                <template #header-doc_title>ចំណងជើង</template>
-                <template #header-image>រូបភាព</template>
-                <template #header-doc_upload>File</template>
-                <template #header-description>រៀបរាប់</template>
-                <template #header-actions>សកម្មភាព</template>
-
-                <template #stt="{ index }">
-                    {{ (props.pagination.current_page - 1) * props.pagination.per_page + index + 1 }}
-                </template>
-
-                <template #image="{ item }">
-                    <div v-if="item.image" class="w-16 h-16 overflow-hidden rounded border border-gray-200">
-                        <a
-                            :href="`/storage/${item.image}`"
-                            target="_blank"
-                            class="block w-full h-full"
-                        >
-                            <img
-                                :src="`/storage/${item.image}`"
-                                :alt="item.doc_name"
-                                class="w-full h-full object-cover hover:scale-105 transition-transform"
-                            />
-                        </a>
-                    </div>
-                    <span v-else class="text-gray-400 text-xs">-</span>
-                </template>
-
-                <template #doc_upload="{ item }">
-                    <a
-                        :href="`/storage/${item.doc_upload}`"
-                        target="_blank"
-                        class="text-blue-600 hover:underline"
-                    >
-                        View
-                    </a>
-                </template>
-
-                <template #actions="{ item }">
-                    <div class="flex justify-center gap-2">
-
-                        <Link
-                            :href="route('documents.show', item.id)"
-                            class="p-2 bg-gray-800 rounded hover:bg-gray-700"
-                        >
-                            <FileText class="w-4 h-4 text-white" />
-                        </Link>
-
-                        <button
-                            @click="openEditDialog(item)"
-                            class="p-2 bg-blue-500 rounded hover:bg-blue-900"
-                        >
-                            <Pencil class="w-4 h-4 text-white" />
-                        </button>
-
-                        <button
-                            @click="deleteDocument(item.id)"
-                            class="p-2 bg-red-500 rounded hover:bg-red-700"
-                        >
-                            <Trash2 class="w-4 h-4 text-white" />
-                        </button>
-
-                    </div>
-                </template>
-            </DataTable>
+                @toggle-select-all="toggleSelectAll"
+                @edit="openEditDialog"
+                @delete="deleteDocument"
+            />
 
         </div>
     </AppLayout>

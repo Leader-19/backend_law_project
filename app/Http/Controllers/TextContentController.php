@@ -3,74 +3,42 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\TextContent\TextContentRequest;
-use App\Models\Category;
+use App\Http\Requests\TextContent\BulkDestroyTextContentRequest;
+use App\Http\Requests\TextContent\IndexTextContentRequest;
+use App\Services\Categories\CategoriesService;
+use App\Services\TextContents\TextContentsService;
 use App\Models\TextContent;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 
 class TextContentController extends Controller
 {
-    public function index(Request $request)
+    public function __construct(
+        private readonly TextContentsService $textContents,
+        private readonly CategoriesService $categories,
+    ) {}
+
+    public function index(IndexTextContentRequest $request)
     {
-        $perPage = $request->get('per_page', 10);
-        $page = $request->get('page', 1);
-        $search = $request->get('search', '');
-        $categoryId = $request->get('category_id');
-
-        $user = $request->user();
-        $isAdmin = $user->hasRole('Admin');
-        $viewableIds = $isAdmin ? null : $user->getViewableCategoryIds();
-
-        $query = TextContent::with('category')
-            ->when(! $isAdmin, fn ($q) => $q->whereIn('category_id', $viewableIds));
-
-        if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                    ->orWhere('body', 'like', "%{$search}%");
-            });
-        }
-
-        if ($categoryId) {
-            $query->where('category_id', $categoryId);
-        }
-
-        $paginated = $query->orderBy('created_at', 'desc')
-            ->paginate($perPage, ['*'], 'page', $page);
-
-        $quota = null;
-
-        if ($user && ! $user->hasRole('Admin')) {
-            $limit = $user->textContentLimit();
-            if ($limit !== null) {
-                $used = $user->textContents()->count();
-                $quota = [
-                    'used' => $used,
-                    'limit' => $limit,
-                    'remaining' => max(0, $limit - $used),
-                ];
-            }
-        }
+        $filters = $request->validated();
+        $data = $this->textContents->indexData(
+            $request->user(),
+            (int) ($filters['per_page'] ?? 10),
+            (int) ($filters['page'] ?? 1),
+            trim($filters['search'] ?? ''),
+            isset($filters['category_id']) ? (int) $filters['category_id'] : null,
+        );
 
         return Inertia::render('TextContents/TextContentIndex', [
-            'textContents' => $paginated->items(),
-            'categories' => Category::orderBy('title')->get(['id', 'title', 'parent_id']),
-            'pagination' => [
-                'current_page' => $paginated->currentPage(),
-                'last_page' => $paginated->lastPage(),
-                'per_page' => $paginated->perPage(),
-                'total' => $paginated->total(),
-            ],
-            'search' => $search,
-            'selectedCategoryId' => $categoryId,
-            'quota' => $quota,
+            ...$data,
+            'search' => $filters['search'] ?? '',
+            'selectedCategoryId' => $filters['category_id'] ?? null,
         ]);
     }
 
     public function create()
     {
         return Inertia::render('TextContents/TextContentCreate', [
-            'categories' => Category::orderBy('title')->get(['id', 'title', 'parent_id']),
+            'categories' => $this->textContents->categories(),
         ]);
     }
 
@@ -78,13 +46,10 @@ class TextContentController extends Controller
     {
         $validated = $request->validated();
 
-        $category = Category::findOrFail($validated['category_id']);
+        $category = $this->categories->find($validated['category_id']);
         $this->authorize('create', [TextContent::class, $category]);
 
-        TextContent::create([
-            ...$validated,
-            'user_id' => $request->user()->id,
-        ]);
+        $this->textContents->create($validated, $request->user()->id);
 
         return redirect()->route('text-contents.index')
             ->with('success', 'Text content created successfully!');
@@ -92,7 +57,7 @@ class TextContentController extends Controller
 
     public function show(string $id)
     {
-        $textContent = TextContent::with('category')->findOrFail($id);
+        $textContent = $this->textContents->find($id);
         $this->authorize('view', $textContent);
 
         return Inertia::render('TextContents/TextContentShow', [
@@ -102,22 +67,22 @@ class TextContentController extends Controller
 
     public function edit(string $id)
     {
-        $textContent = TextContent::findOrFail($id);
+        $textContent = $this->textContents->find($id);
         $this->authorize('update', $textContent);
 
         return Inertia::render('TextContents/TextContentUpdate', [
             'textContent' => $textContent,
-            'categories' => Category::orderBy('title')->get(['id', 'title', 'parent_id']),
+            'categories' => $this->textContents->categories(),
         ]);
     }
 
     public function update(TextContentRequest $request, string $id)
     {
-        $textContent = TextContent::findOrFail($id);
+        $textContent = $this->textContents->find($id);
         $this->authorize('update', $textContent);
         $this->authorizeCategoryMove($request, $textContent->category_id);
 
-        $textContent->update($request->validated());
+        $this->textContents->update($id, $request->validated());
 
         return redirect()->route('text-contents.index')
             ->with('success', 'Text content updated successfully!');
@@ -125,27 +90,24 @@ class TextContentController extends Controller
 
     public function destroy(string $id)
     {
-        $textContent = TextContent::findOrFail($id);
+        $textContent = $this->textContents->find($id);
         $this->authorize('delete', $textContent);
-        $textContent->delete();
+        $this->textContents->delete($id);
 
         return redirect()->route('text-contents.index')
             ->with('success', 'Text content deleted successfully!');
     }
 
-    public function bulkDestroy(Request $request)
+    public function bulkDestroy(BulkDestroyTextContentRequest $request)
     {
-        $validated = $request->validate([
-            'ids' => ['required', 'array', 'min:1'],
-            'ids.*' => ['integer', 'distinct', 'exists:text_contents,id'],
-        ]);
+        $validated = $request->validated();
 
         foreach ($validated['ids'] as $id) {
-            $textContent = TextContent::findOrFail($id);
+            $textContent = $this->textContents->find($id);
             $this->authorize('delete', $textContent);
         }
 
-        TextContent::whereIn('id', $validated['ids'])->delete();
+        $this->textContents->bulkDelete($validated['ids']);
 
         return redirect()->route('text-contents.index')
             ->with('success', 'Selected text contents deleted successfully!');
@@ -165,7 +127,7 @@ class TextContentController extends Controller
             return;
         }
 
-        $targetCategory = Category::findOrFail($newCategoryId);
+        $targetCategory = $this->categories->find($newCategoryId);
         abort_unless(
             $request->user()->hasRole('Admin') || $request->user()->hasCategoryPermission('edit', $targetCategory),
             403,

@@ -2,25 +2,17 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\User;
-use App\Services\SubscriptionService;
+use App\Http\Requests\Auth\GoogleAuthRedirectRequest;
+use App\Services\Auth\GoogleAuthService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
-use Laravel\Socialite\Facades\Socialite;
-use Spatie\Permission\Models\Role;
 
 class GoogleAuthController extends Controller
 {
-    public function redirect(Request $request): RedirectResponse
+    public function redirect(GoogleAuthRedirectRequest $request, GoogleAuthService $googleAuth): RedirectResponse
     {
-        $source = $request->query('source', 'frontend');
-        $frontendUrl = $request->query('frontend_url', config('services.frontend.url', 'http://localhost:3000'));
+        $source = $request->validated('source', 'frontend');
+        $frontendUrl = $request->validated('frontend_url', config('services.frontend.url', 'http://localhost:3000'));
         $redirectUri = $this->resolveRedirectUri($request);
 
         $stateData = [
@@ -29,29 +21,12 @@ class GoogleAuthController extends Controller
             'frontend_url' => $frontendUrl,
         ];
 
-        return Socialite::driver('google')
-            ->stateless()
-            ->redirectUrl($redirectUri)
-            ->with([
-                'state' => base64_encode(json_encode($stateData)),
-                'prompt' => 'select_account',
-            ])
-            ->redirect();
+        return $googleAuth->redirectToProvider($redirectUri, $stateData);
     }
 
-    public function callback(Request $request, SubscriptionService $subscriptions): RedirectResponse
+    public function callback(Request $request, GoogleAuthService $googleAuth): RedirectResponse
     {
-        $stateData = [];
-        if ($request->filled('state')) {
-            try {
-                $decoded = json_decode(base64_decode($request->query('state')), true);
-                if (is_array($decoded)) {
-                    $stateData = $decoded;
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Failed to decode Google OAuth state', ['state' => $request->query('state')]);
-            }
-        }
+        $stateData = $googleAuth->decodeState($request->query('state'));
 
         $source = $stateData['source'] ?? $request->query('source', 'frontend');
         $redirectUri = $stateData['redirect_uri'] ?? $this->resolveRedirectUri($request);
@@ -59,7 +34,7 @@ class GoogleAuthController extends Controller
 
         // Check if user cancelled or Google returned an error
         if ($request->has('error')) {
-            Log::info('Google OAuth cancelled or denied', ['error' => $request->query('error')]);
+            $googleAuth->logCancellation($request->query('error'));
             if ($source === 'backend') {
                 return redirect()->route('login')->withErrors(['email' => 'Google sign-in was cancelled or access was denied.']);
             }
@@ -68,61 +43,22 @@ class GoogleAuthController extends Controller
         }
 
         try {
-            $googleUser = Socialite::driver('google')
-                ->stateless()
-                ->redirectUrl($redirectUri)
-                ->user();
+            $googleUser = $googleAuth->providerUser($redirectUri);
 
-            $email = $googleUser->getEmail();
-            if (empty($email)) {
-                throw new \RuntimeException('No email address provided by Google account.');
-            }
-
-            $user = User::firstOrCreate(['email' => $email], [
-                'name' => $googleUser->getName() ?: $googleUser->getNickname() ?: 'Google user',
-                'password' => Hash::make(Str::random(48)),
-                'status' => User::STATUS_APPROVED,
-                'approved_at' => now(),
-                'email_verified_at' => now(),
-                'registration_source' => 'google',
-            ]);
-
-            // Ensure account is verified and approved
-            if (! $user->email_verified_at) {
-                $user->email_verified_at = now();
-            }
-            if ($user->status === User::STATUS_PENDING && ! $user->approved_at) {
-                $user->status = User::STATUS_APPROVED;
-                $user->approved_at = now();
-            }
-            $user->save();
-
-            if (Role::where('name', 'Normal')->exists() && ! $user->hasRole('Normal')) {
-                $user->assignRole('Normal');
-            }
-            $subscriptions->ensureFreeSubscription($user);
-
-            // Cache Google's avatar locally rather than linking its URL directly -
-            // that URL can expire, rate-limit, or simply go stale after the user
-            // changes their Google photo, breaking our avatar display either way.
-            if (! $user->avatar && $googleUser->getAvatar()) {
-                $this->cacheGoogleAvatar($user, $googleUser->getAvatar());
-            }
+            $user = $googleAuth->userFromGoogle($googleUser);
 
             if ($source === 'backend') {
-                Auth::login($user, true);
+                $googleAuth->loginBackendUser($user);
                 $request->session()->regenerate();
 
                 return redirect()->intended(route('dashboard'));
             }
 
-            $token = $user->createToken('google-oauth')->plainTextToken;
+            $token = $googleAuth->createAccessToken($user);
 
             return redirect()->away(rtrim((string) $frontendUrl, '/').'/auth/google/callback?'.http_build_query(['token' => $token]));
         } catch (\Throwable $e) {
-            Log::error('Google Auth Callback Error: '.$e->getMessage(), [
-                'trace' => $e->getTraceAsString(),
-            ]);
+            $googleAuth->logCallbackFailure($e);
 
             if ($source === 'backend') {
                 return redirect()->route('login')->withErrors(['email' => 'Google sign-in failed. Please try again.']);
@@ -148,31 +84,4 @@ class GoogleAuthController extends Controller
      * (Google down, rate limited, etc.) must never block sign-in - the user
      * just falls back to the default placeholder avatar.
      */
-    protected function cacheGoogleAvatar(User $user, string $avatarUrl): void
-    {
-        try {
-            $response = Http::timeout(5)->get($avatarUrl);
-
-            if (! $response->successful()) {
-                return;
-            }
-
-            $contentType = $response->header('Content-Type', '');
-            $extension = match (true) {
-                str_contains($contentType, 'png') => 'png',
-                str_contains($contentType, 'webp') => 'webp',
-                default => 'jpg',
-            };
-
-            $path = 'avatars/'.Str::uuid().'.'.$extension;
-            Storage::disk('s3')->put($path, $response->body());
-
-            $user->update(['avatar' => $path]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to cache Google avatar', [
-                'user_id' => $user->id,
-                'exception' => $e->getMessage(),
-            ]);
-        }
-    }
 }

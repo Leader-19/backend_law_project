@@ -2,14 +2,14 @@
 import AppLayout from '@/layouts/AppLayout.vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { route } from 'ziggy-js';
-import { Pencil, Trash2, Plus } from '@lucide/vue';
-import DataTable from '@/components/ui/data-table/DataTable.vue';
+import { Plus } from '@lucide/vue';
 import ConfirmModal from '@/components/ConfirmModal.vue';
 import { ref } from 'vue';
 import { can } from '@/lib/can';
 import { type BreadcrumbItem } from '@/types';
 import DocumentFormDialog from '@/components/DocumentFormDialog.vue';
 import DocumentEditDialog from '@/components/DocumentEditDialog.vue';
+import CategoryManagementTable from '@/components/category/CategoryManagementTable.vue';
 import CategoryFilterChips from '@/components/category/CategoryFilterChips.vue';
 import CategorySearchBar from '@/components/category/CategorySearchBar.vue';
 import CategoryPicker from '@/components/CategoryPicker.vue';
@@ -214,87 +214,15 @@ function handleSearch() {
                 @filter="filterByCategory"
             />
 
-            <DataTable
-                :data="props.documents"
+            <CategoryManagementTable
+                :documents="props.documents"
+                :categories="props.categories"
                 :pagination="props.pagination"
-                :columns="['stt', 'doc_name', 'doc_title', 'category', 'image', 'doc_upload', 'description', 'actions']"
                 @page-change="changePage"
                 @per-page-change="changeItemsPerPage"
-            >
-                <template #header-stt>លរ</template>
-                <template #header-doc_name>ឈ្មោះ​ ឯកសារ</template>
-                <template #header-doc_title>ចំណងជើង</template>
-                <template #header-category>ប្រភេទ</template>
-                <template #header-image>រូបភាព</template>
-                <template #header-doc_upload>File</template>
-                <template #header-description>រៀបរាប់</template>
-                <template #header-actions>សកម្មភាព</template>
-
-                <template #stt="{ index }">
-                    {{ (pagination.current_page - 1) * pagination.per_page + index + 1 }}
-                </template>
-
-                <template #doc_name="{ item }">
-                    {{ item.doc_name }}
-                </template>
-
-                <template #doc_title="{ item }">
-                    {{ item.doc_title }}
-                </template>
-
-                <template #category="{ item }">
-                    {{ props.categories.find(c => c.id === item.category_id)?.title ?? '-' }}
-                </template>
-
-                <template #image="{ item }">
-                    <div v-if="item.image" class="w-16 h-16 overflow-hidden rounded border border-gray-200">
-                        <a
-                            :href="`/storage/${item.image}`"
-                            target="_blank"
-                            class="block w-full h-full"
-                        >
-                            <img
-                                :src="`/storage/${item.image}`"
-                                :alt="item.doc_name"
-                                class="w-full h-full object-cover hover:scale-105 transition-transform"
-                            />
-                        </a>
-                    </div>
-                    <span v-else class="text-gray-400 text-xs">-</span>
-                </template>
-
-                <template #doc_upload="{ item }">
-                    <a
-                        :href="`/storage/${item.doc_upload}`"
-                        target="_blank"
-                        class="text-blue-600 hover:underline"
-                    >
-                        View
-                    </a>
-                </template>
-
-                <template #description="{ item }">
-                    {{ item.description ?? '-' }}
-                </template>
-
-                <template #actions="{ item }">
-                    <div class="flex justify-center gap-2">
-                        <button
-                            @click="openEditDialog(item)"
-                            class="p-2 bg-blue-500 rounded hover:bg-blue-700"
-                        >
-                            <Pencil class="w-4 h-4 text-white" />
-                        </button>
-
-                        <button
-                            @click="deleteDocument(item.id)"
-                            class="p-2 bg-red-500 rounded hover:bg-red-700"
-                        >
-                            <Trash2 class="w-4 h-4 text-white" />
-                        </button>
-                    </div>
-                </template>
-            </DataTable>
+                @edit="openEditDialog"
+                @delete="deleteDocument"
+            />
 
             <div v-if="documents.length === 0" class="text-center py-8 text-gray-400">
                 មិនមានឯកសារ

@@ -3,6 +3,14 @@
 namespace App\Services\Documents;
 
 use App\Interfaces\Documents\DocumentsInterface;
+use App\Models\Category;
+use App\Models\User;
+use App\Services\ActivityLogs\ActivityLogsService;
+use App\Services\DocumentLimitService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use App\Support\CategoryCache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -14,8 +22,12 @@ class DocumentsService
 
     protected $repo;
 
-    public function __construct(DocumentsInterface $repo)
-    {
+    public function __construct(
+        DocumentsInterface $repo,
+        private readonly DocumentUploadQueue $uploadQueue,
+        private readonly DocumentLimitService $documentLimits,
+        private readonly ActivityLogsService $activityLogs,
+    ) {
         $this->repo = $repo;
     }
 
@@ -24,40 +36,112 @@ class DocumentsService
         return $this->repo->getAll();
     }
 
+    public function categories(?array $viewableIds = null): Collection
+    {
+        $version = CategoryCache::version();
+        $key = 'categories.list.v'.$version.'.'.($viewableIds === null ? 'admin' : md5(implode(',', $viewableIds)));
+        return Cache::remember($key, now()->addMinutes(30), fn () => $this->repo->categories($viewableIds));
+    }
+
+    public function findCategory(int|string $id) { return $this->repo->findCategory($id); }
+
+    public function findMany(array $ids): Collection { return $this->repo->findMany($ids); }
+
+    public function clearCategoryCache(): void
+    {
+        CategoryCache::invalidate();
+    }
+
     public function getPaginated($perPage = 10, $page = 1, $search = '', $categoryIds = [], $searchType = 'all')
     {
         return $this->repo->getPaginated($perPage, $page, (string) ($search ?? ''), $categoryIds, $searchType);
     }
 
-    public function store($request)
+    public function store(array $data, User $user, ?UploadedFile $documentFile = null, ?UploadedFile $imageFile = null)
     {
         $path = null;
         $imagePath = null;
 
-        if ($request->hasFile('doc_upload')) {
-            $file = $request->file('doc_upload');
-
-            // keep original name but make it safe and unique
-            $filename = safe_filename($file->getClientOriginalName());
-
-            $path = $file->storeAs('documents', $filename, 's3');
+        if ($documentFile) {
+            $filename = safe_filename($documentFile->getClientOriginalName());
+            $path = $documentFile->storeAs('documents', $filename, 's3');
         }
 
-        if ($request->hasFile('image')) {
-            $image = $request->file('image');
-            $imageName = safe_filename($image->getClientOriginalName(), 'image');
-            $imagePath = $image->storeAs('documents/images', $imageName, 's3');
+        if ($imageFile) {
+            $imageName = safe_filename($imageFile->getClientOriginalName(), 'image');
+            $imagePath = $imageFile->storeAs('documents/images', $imageName, 's3');
         }
 
         return $this->repo->store([
-            'user_id' => auth()->id(),
-            'category_id' => $request->category_id,
-            'doc_name' => $request->doc_name,
-            'doc_title' => $request->doc_title,
+            'user_id' => $user->id,
+            'category_id' => $data['category_id'],
+            'doc_name' => $data['doc_name'],
+            'doc_title' => $data['doc_title'],
             'doc_upload' => $path,
             'image' => $imagePath,
-            'description' => $request->description,
+            'description' => $data['description'] ?? null,
         ]);
+    }
+
+    public function queueSingleUpload(User $user, array $data, UploadedFile $documentFile, ?UploadedFile $imageFile = null): void
+    {
+        $this->documentLimits->ensureCanCreate($user);
+        $this->uploadQueue->dispatch($documentFile, [
+            'user_id' => $user->id,
+            'category_id' => (int) $data['category_id'],
+            'doc_name' => $data['doc_name'],
+            'doc_title' => $data['doc_title'],
+            'description' => $data['description'] ?? null,
+        ], $imageFile);
+        $this->clearCategoryCache();
+    }
+
+    public function queueBatchUploads(User $user, Category $category, array $data, array $files): int
+    {
+        $count = count($files);
+        $this->documentLimits->ensureCanCreate($user, $count);
+        $this->documentLimits->ensureBatchCanCreate($user, $count);
+
+        $queued = 0;
+        foreach ($files as $file) {
+            $name = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $this->uploadQueue->dispatch($file, [
+                'user_id' => $user->id,
+                'category_id' => (int) $data['category_id'],
+                'doc_name' => $name,
+                'doc_title' => $name,
+                'description' => $data['description'] ?: null,
+            ]);
+            $queued++;
+        }
+
+        $this->activityLogs->record(
+            'documents_batch_queued',
+            "{$queued} documents queued for import",
+            $category,
+            ['requested_count' => $count, 'queued_count' => $queued],
+        );
+        $this->clearCategoryCache();
+
+        return $queued;
+    }
+
+    public function queueZipUpload(User $user, Category $category, array $data, UploadedFile $archive, int $supportedFileCount): void
+    {
+        $this->documentLimits->ensureBatchCanCreate($user, $supportedFileCount);
+        $this->uploadQueue->dispatchZip(
+            $archive,
+            (int) $user->id,
+            (int) $data['category_id'],
+            $data['description'] ?: null,
+        );
+        $this->activityLogs->record(
+            'documents_zip_queued',
+            'ZIP document import queued for background processing',
+            $category,
+            ['supported_file_count' => $supportedFileCount, 'archive_name' => $archive->getClientOriginalName()],
+        );
+        $this->clearCategoryCache();
     }
 
     public function find($id)
@@ -65,42 +149,36 @@ class DocumentsService
         return $this->repo->find($id);
     }
 
-    public function update($request, $id)
+    public function update($id, array $data, ?UploadedFile $documentFile = null, ?UploadedFile $imageFile = null)
     {
         $document = $this->repo->find($id);
 
-        $data = [
-            'doc_name' => $request->doc_name,
-            'doc_title' => $request->doc_title,
-            'description' => $request->description,
-            'category_id' => $request->category_id,
+        $attributes = [
+            'doc_name' => $data['doc_name'],
+            'doc_title' => $data['doc_title'],
+            'description' => $data['description'] ?? null,
+            'category_id' => $data['category_id'],
         ];
 
-        if ($request->hasFile('doc_upload')) {
-
-            // delete old file
+        if ($documentFile) {
             if ($document->doc_upload) {
                 Storage::disk('s3')->delete($document->doc_upload);
             }
 
-            $file = $request->file('doc_upload');
-
-            // keep original name safe and unique
-            $filename = safe_filename($file->getClientOriginalName());
-
-            $data['doc_upload'] = $file->storeAs('documents', $filename, 's3');
+            $filename = safe_filename($documentFile->getClientOriginalName());
+            $attributes['doc_upload'] = $documentFile->storeAs('documents', $filename, 's3');
         }
 
-        if ($request->hasFile('image')) {
+        if ($imageFile) {
             if ($document->image) {
                 Storage::disk('s3')->delete($document->image);
             }
-            $image = $request->file('image');
-            $imageName = safe_filename($image->getClientOriginalName(), 'image');
-            $data['image'] = $image->storeAs('documents/images', $imageName, 's3');
+
+            $imageName = safe_filename($imageFile->getClientOriginalName(), 'image');
+            $attributes['image'] = $imageFile->storeAs('documents/images', $imageName, 's3');
         }
 
-        return $this->repo->update($id, $data);
+        return $this->repo->update($id, $attributes);
     }
 
     public function delete($id)
@@ -161,9 +239,9 @@ class DocumentsService
      * Batch-store files extracted from a ZIP archive.
      * Returns [count, failures].
      */
-    public function storeBatchZip($zipFile, $categoryId, $description = ''): array
+    public function storeBatchZip($zipFile, $categoryId, $description = '', ?int $userId = null): array
     {
-        $userId = auth()->id();
+        $userId ??= auth()->id();
         $count = 0;
         $failures = [];
 

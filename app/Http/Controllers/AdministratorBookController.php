@@ -5,32 +5,21 @@ namespace App\Http\Controllers;
 use App\Models\AdministratorBook;
 use App\Models\AdministratorBookCategory;
 use App\Models\SubscriptionPlan;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use App\Http\Requests\AdministratorBooks\AdministratorBookIndexRequest;
+use App\Http\Requests\AdministratorBooks\SaveAdministratorBookRequest;
+use App\Services\AdministratorBooks\AdministratorBooksService;
 use Inertia\Inertia;
 
 class AdministratorBookController extends Controller
 {
-    public function index(Request $request)
+    public function __construct(private readonly AdministratorBooksService $books) {}
+
+    public function index(AdministratorBookIndexRequest $request)
     {
-        $search = $request->get('search', '');
-        $categoryId = $request->get('category_id');
-
-        $query = AdministratorBook::with(['category', 'subscriptionPlans'])
-            ->orderBy('created_at', 'desc');
-
-        if ($search) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                    ->orWhere('name', 'like', "%{$search}%");
-            });
-        }
-
-        if ($categoryId) {
-            $query->where('administrator_book_category_id', $categoryId);
-        }
-
-        $books = $query->paginate(10)->withQueryString();
+        $filters = $request->validated();
+        $search = $filters['search'] ?? '';
+        $categoryId = $filters['category_id'] ?? null;
+        $books = $this->books->paginate($search, $categoryId);
 
         return Inertia::render('AdministratorBook/Index', [
             'books' => $books->items(),
@@ -40,7 +29,7 @@ class AdministratorBookController extends Controller
                 'per_page' => $books->perPage(),
                 'total' => $books->total(),
             ],
-            'categories' => AdministratorBookCategory::orderBy('name')->get(),
+            'categories' => $this->books->categories(),
             'search' => $search,
             'selectedCategoryId' => $categoryId,
         ]);
@@ -48,19 +37,13 @@ class AdministratorBookController extends Controller
 
     public function create()
     {
-        return Inertia::render('AdministratorBook/Create', $this->formData());
+        return Inertia::render('AdministratorBook/Create', ['categories' => $this->books->categories(), 'plans' => $this->books->plans()]);
     }
 
-    public function store(Request $request)
+    public function store(SaveAdministratorBookRequest $request)
     {
-        $validated = $this->validateBook($request);
-
-        $book = AdministratorBook::create([
-            ...$validated,
-            'file_path' => $this->storeFile($request),
-        ]);
-
-        $book->subscriptionPlans()->sync($validated['plan_ids'] ?? []);
+        $validated = $request->validated();
+        $this->books->create($validated, $request->file('file'));
 
         return redirect()->route('administrator-books.index')
             ->with('success', 'Administrator book created successfully!');
@@ -93,7 +76,8 @@ class AdministratorBookController extends Controller
     public function edit(AdministratorBook $administratorBook)
     {
         return Inertia::render('AdministratorBook/Update', [
-            ...$this->formData(),
+            'categories' => $this->books->categories(),
+            'plans' => $this->books->plans(),
             'book' => [
                 ...$administratorBook->only([
                     'id', 'title', 'name', 'description',
@@ -105,16 +89,9 @@ class AdministratorBookController extends Controller
         ]);
     }
 
-    public function update(Request $request, AdministratorBook $administratorBook)
+    public function update(SaveAdministratorBookRequest $request, AdministratorBook $administratorBook)
     {
-        $validated = $this->validateBook($request);
-
-        $administratorBook->update([
-            ...$validated,
-            'file_path' => $this->storeFile($request) ?? $administratorBook->file_path,
-        ]);
-
-        $administratorBook->subscriptionPlans()->sync($validated['plan_ids'] ?? []);
+        $this->books->update($administratorBook, $request->validated(), $request->file('file'));
 
         return redirect()->route('administrator-books.index')
             ->with('success', 'Administrator book updated successfully!');
@@ -122,8 +99,7 @@ class AdministratorBookController extends Controller
 
     public function destroy(AdministratorBook $administratorBook)
     {
-        $this->deleteFile($administratorBook->file_path);
-        $administratorBook->delete();
+        $this->books->delete($administratorBook);
 
         return redirect()->route('administrator-books.index')
             ->with('success', 'Administrator book deleted successfully!');
@@ -144,54 +120,7 @@ class AdministratorBookController extends Controller
 
         abort_unless($administratorBook->file_path, 404, 'This book has no attached file.');
 
-        return Storage::disk('public')->download($administratorBook->file_path);
+        return $this->books->download($administratorBook);
     }
 
-    protected function validateBook(Request $request): array
-    {
-        return $request->validate([
-            'title' => ['required', 'string', 'max:255'],
-            'name' => ['required', 'string', 'max:255'],
-            'description' => ['nullable', 'string'],
-            'administrator_book_category_id' => [
-                'required',
-                'integer',
-                'exists:administrator_book_categories,id',
-            ],
-            'file' => ['nullable', 'file', 'max:20480'],
-            'plan_ids' => ['nullable', 'array'],
-            'plan_ids.*' => ['integer', 'exists:subscription_plans,id'],
-        ]);
-    }
-
-    protected function storeFile(Request $request): ?string
-    {
-        if (! $request->hasFile('file')) {
-            return null;
-        }
-
-        // Remove the previous file on replace
-        if ($request->route('administrator_book')) {
-            $this->deleteFile($request->route('administrator_book')->file_path);
-        }
-
-        return $request->file('file')->store('administrator-books', 'public');
-    }
-
-    protected function deleteFile(?string $path): void
-    {
-        if ($path && Storage::disk('public')->exists($path)) {
-            Storage::disk('public')->delete($path);
-        }
-    }
-
-    protected function formData(): array
-    {
-        return [
-            'categories' => AdministratorBookCategory::orderBy('name')->get(),
-            'plans' => SubscriptionPlan::where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'name', 'price', 'currency', 'is_active']),
-        ];
-    }
 }

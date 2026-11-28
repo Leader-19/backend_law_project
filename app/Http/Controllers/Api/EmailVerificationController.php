@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Models\User;
-use Illuminate\Auth\Events\Verified;
+use App\Http\Requests\Auth\ResendVerificationRequest;
+use App\Services\Users\EmailVerificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -15,18 +15,11 @@ class EmailVerificationController extends Controller
      * Bearer token to send, so this validates the signature + hash itself
      * instead of relying on an authenticated session.
      */
-    public function verify(Request $request, string $id, string $hash): RedirectResponse
+    public function verify(Request $request, string $id, string $hash, EmailVerificationService $verification): RedirectResponse
     {
         $frontendUrl = rtrim((string) config('app.frontend_url'), '/');
-        $user = User::find($id);
-
-        if (! $user || ! hash_equals($hash, sha1($user->getEmailForVerification()))) {
+        if (! $verification->verify($id, $hash)) {
             return redirect()->away("{$frontendUrl}/login?verified=0");
-        }
-
-        if (! $user->hasVerifiedEmail()) {
-            $user->markEmailAsVerified();
-            event(new Verified($user));
         }
 
         return redirect()->away("{$frontendUrl}/login?verified=1");
@@ -36,15 +29,11 @@ class EmailVerificationController extends Controller
      * Resend the verification email. Mirrors forgotPassword's anti-enumeration
      * style: same response whether or not the account exists.
      */
-    public function resend(Request $request)
+    public function resend(ResendVerificationRequest $request, EmailVerificationService $verification)
     {
-        $validated = $request->validate(['email' => ['required', 'email']]);
+        $validated = $request->validated();
 
-        $user = User::where('email', $validated['email'])->first();
-
-        if ($user && ! $user->hasVerifiedEmail()) {
-            $user->sendEmailVerificationNotification();
-        }
+        $verification->resend($validated['email']);
 
         return $this->success('If an account exists for this email and is not yet verified, a new verification link has been sent.');
     }

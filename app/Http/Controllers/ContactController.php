@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\ContactMessage;
+use App\Http\Requests\Contacts\StoreContactMessageRequest;
+use App\Services\Contacts\ContactMessagesService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -11,38 +13,26 @@ use Inertia\Response;
 
 class ContactController extends Controller
 {
+    public function __construct(private readonly ContactMessagesService $messages) {}
+
     public function index(Request $request): Response
     {
         $user = $request->user();
 
-        $messages = $user->contactMessages()
-            ->latest()
-            ->paginate(12);
+        $messages = $this->messages->paginateForUser($user);
 
         return Inertia::render('Contact/Index', [
             'messages' => $messages,
         ]);
     }
 
-    public function store(Request $request): RedirectResponse|JsonResponse
+    public function store(StoreContactMessageRequest $request): RedirectResponse|JsonResponse
     {
-        $validated = $request->validate([
-            'subject' => 'required|string|max:255',
-            'message' => 'required|string|max:5000',
-            'guest_name' => 'nullable|string|max:255',
-            'guest_email' => 'nullable|email|max:255',
-        ]);
+        $validated = $request->validated();
 
         $user = $request->user();
 
-        ContactMessage::create([
-            'user_id' => $user?->id,
-            'guest_name' => $user ? null : $validated['guest_name'],
-            'guest_email' => $user ? null : $validated['guest_email'],
-            'subject' => $validated['subject'],
-            'message' => $validated['message'],
-            'status' => 'open',
-        ]);
+        $this->messages->create($validated, $user);
 
         if ($request->expectsJson()) {
             return response()->json([

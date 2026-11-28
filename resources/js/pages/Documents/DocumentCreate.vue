@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppLayout from '@/layouts/AppLayout.vue'
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3'
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
 import { ref } from 'vue'
 import { type BreadcrumbItem } from '@/types'
@@ -49,15 +49,7 @@ const submit = async () => {
                     uploadProgress.value = { ...p }
                 },
             )
-            // On success, redirect to the documents index
-            router.visit(route('documents.index'), {
-                only: [],
-                onFinish: () => {
-                    form.reset()
-                    uploadProgress.value = null
-                    reset()
-                },
-            })
+            form.reset()
         } catch {
             // Error is already captured in progress state
             uploadProgress.value = { ...progress.value }

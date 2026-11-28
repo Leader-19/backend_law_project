@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Validation\ValidationException;
 
 class DocumentLimitService
 {
@@ -30,6 +31,23 @@ class DocumentLimitService
         $usage = $this->usage($user);
         if ($usage['limit'] !== null && $usage['limit'] < $usage['used'] + $quantity) {
             throw new AuthorizationException("You've reached your document limit. Upgrade your plan to add more documents.");
+        }
+    }
+
+    public function ensureBatchCanCreate(User $user, int $incomingCount): void
+    {
+        if ($user->hasRole('Admin')) return;
+
+        $plans = $user->activeSubscriptions()->with('plan')->get()->pluck('plan')->filter();
+        if ($plans->isEmpty()) {
+            throw ValidationException::withMessages(['doc_upload' => ['An active subscription is required to import documents.']]);
+        }
+
+        $unlimited = $plans->contains(fn ($plan) => ! $plan->max_documents);
+        $limit = $plans->sum('max_documents');
+        $currentCount = $user->documents()->count();
+        if (! $unlimited && $currentCount + $incomingCount > $limit) {
+            throw ValidationException::withMessages(['doc_upload' => ["This batch would exceed your document limit of {$limit}. You currently have {$currentCount} document(s)."]]);
         }
     }
 }

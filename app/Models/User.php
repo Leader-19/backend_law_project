@@ -437,7 +437,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
      */
     public function getViewableCategoryIds(): array
     {
-        $cacheKey = 'user.viewable_categories.'.$this->id;
+        $cacheKey = 'user.viewable_categories.'.\App\Support\CategoryCache::version().'.'.$this->id;
 
         return Cache::remember($cacheKey, now()->addMinutes(30), function () {
             if ($this->hasRole('Admin')) {

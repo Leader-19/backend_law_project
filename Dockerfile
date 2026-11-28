@@ -15,6 +15,7 @@ RUN apk add --no-cache \
     unzip \
     nodejs \
     npm \
+    supervisor \
     icu-libs \
     libzip \
     libpng \
@@ -44,6 +45,8 @@ RUN apk add --no-cache --virtual .build-deps \
         zip \
         intl \
         opcache \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
     && apk del .build-deps
 
 # Composer
@@ -53,10 +56,8 @@ ENV COMPOSER_ALLOW_SUPERUSER=1
 ENV COMPOSER_NO_INTERACTION=1
 
 # Install PHP dependencies first for caching
-# --no-scripts is intentionally omitted: the post-autoload-dump hook runs
-# `package:discover`, which registers the Laravel Wayfinder service provider
-# so that `php artisan wayfinder:generate` (called by the Vite plugin below)
-# can boot the app and resolve routes.
+# Skip Composer scripts until the full application source is present. Package
+# discovery and Wayfinder generation run explicitly after the application is copied.
 COPY composer.json composer.lock ./
 RUN composer install \
     --no-dev \
@@ -70,18 +71,16 @@ RUN composer install \
 COPY package.json package-lock.json* ./
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
+# install redis for store catching
+RUN pecl install redis \
+    && docker-php-ext-enable redis
+
 # Copy Laravel + Vue application
 COPY . .
+COPY docker/supervisord.conf /etc/supervisord.conf
 
-RUN CACHE_STORE=redis PERMISSION_CACHE_STORE=redis php artisan package:discover --ansi \
-    && CACHE_STORE=redis PERMISSION_CACHE_STORE=redis php artisan wayfinder:generate --with-form \
-    && npm run build
-
-# Generate Wayfinder routes, actions, and form variants BEFORE the Vite build.
-# The Wayfinder files are git-ignored (regenerated on every build), so they
-# must be produced here, after composer has booted the Laravel app and after
-# node_modules is installed, but BEFORE npm run build.
-RUN php artisan package:discover --ansi \
+RUN export CACHE_STORE=array PERMISSION_CACHE_STORE=array QUEUE_CONNECTION=sync \
+    && php artisan package:discover --ansi \
     && php artisan wayfinder:generate --with-form \
     && npm run build
 
@@ -118,4 +117,4 @@ RUN { \
 
 EXPOSE 9000
 
-CMD ["php-fpm", "-F"]
+CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisord.conf"]

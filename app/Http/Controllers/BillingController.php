@@ -3,11 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\Api\StoreReceiptPaymentRequest;
-use App\Models\SubscriptionPlan;
-use App\Services\DocumentLimitService;
+use App\Http\Requests\Billing\CheckoutRequest;
+use App\Http\Requests\Billing\ReceiptPlanRequest;
 use App\Services\ReceiptPaymentService;
 use App\Services\StripePaymentService;
-use App\Services\SubscriptionService;
+use App\Services\Billing\BillingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -15,36 +15,33 @@ use Inertia\Response;
 
 class BillingController extends Controller
 {
+    public function __construct(private readonly BillingService $billing) {}
+
     public function pricing(Request $request): Response
     {
         return Inertia::render('Billing/Pricing', [
-            'plans' => SubscriptionPlan::where('is_active', true)->orderBy('monthly_price_cents')->get(),
-            'current_plan' => app(SubscriptionService::class)->currentPlanFor($request->user())->slug,
+            ...$this->billing->pricingData($request->user()),
         ]);
     }
 
     public function subscription(Request $request): Response
     {
-        $subscription = app(SubscriptionService::class)->currentSubscriptionFor($request->user());
-
         return Inertia::render('Billing/Subscription', [
-            'subscription' => $subscription,
-            'usage' => app(DocumentLimitService::class)->usage($request->user()),
-            'payments' => $request->user()->payments()->with('plan:id,name')->latest()->paginate(10),
+            ...$this->billing->subscriptionData($request->user()),
         ]);
     }
 
-    public function checkout(Request $request, StripePaymentService $stripe): RedirectResponse
+    public function checkout(CheckoutRequest $request, StripePaymentService $stripe): RedirectResponse
     {
-        $data = $request->validate(['plan_id' => ['required', 'integer', 'exists:subscription_plans,id'], 'interval' => ['required', 'in:monthly,yearly']]);
-        $plan = SubscriptionPlan::findOrFail($data['plan_id']);
+        $data = $request->validated();
+        $plan = $this->billing->findPlan($data['plan_id']);
 
         return redirect()->away($stripe->checkout($request->user(), $plan, $data['interval']));
     }
 
-    public function receipt(Request $request): Response
+    public function receipt(ReceiptPlanRequest $request): Response
     {
-        $plan = SubscriptionPlan::where('is_active', true)->findOrFail($request->integer('plan_id'));
+        $plan = $this->billing->findActivePlan($request->validated('plan_id'));
 
         return Inertia::render('Billing/ReceiptPayment', [
             'plan' => $plan,
@@ -55,7 +52,7 @@ class BillingController extends Controller
     public function storeReceipt(StoreReceiptPaymentRequest $request, ReceiptPaymentService $payments): RedirectResponse
     {
         $data = $request->validated();
-        $payments->submit($request->user(), SubscriptionPlan::findOrFail($data['plan_id']), $request->file('receipt'), $data['reference'] ?? null);
+        $payments->submit($request->user(), $this->billing->findPlan($data['plan_id']), $request->file('receipt'), $data['reference'] ?? null);
 
         return redirect()->route('billing.subscription')->with('success', 'Receipt sent for approval.');
     }

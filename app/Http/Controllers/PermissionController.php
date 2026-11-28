@@ -3,23 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Services\RoutePermissionService;
+use App\Http\Requests\Permissions\PermissionIndexRequest;
+use App\Services\Permissions\PermissionsService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
-use Spatie\Permission\Models\Permission;
 
 class PermissionController extends Controller
 {
-    public function index(Request $request)
-    {
-        $search = trim((string) $request->query('search', ''));
-        $perPage = min(max((int) $request->integer('per_page', 20), 5), 100);
+    public function __construct(private readonly PermissionsService $permissions) {}
 
-        $permissions = Permission::query()
-            ->withCount('roles')
-            ->when($search !== '', fn ($query) => $query->where('name', 'like', "%{$search}%"))
-            ->orderBy('name')
-            ->paginate($perPage, ['id', 'name', 'guard_name', 'created_at'])
-            ->withQueryString();
+    public function index(PermissionIndexRequest $request)
+    {
+        $filters = $request->validated();
+        $search = trim((string) ($filters['search'] ?? ''));
+
+        $permissions = $this->permissions->paginate($search, $filters['per_page'] ?? 20);
 
         return Inertia::render('Permissions/Index', [
             'permissions' => $permissions,

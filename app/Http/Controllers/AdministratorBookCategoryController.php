@@ -3,20 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Models\AdministratorBookCategory;
-use Illuminate\Http\Request;
+use App\Http\Requests\AdministratorBooks\AdministratorBookCategoryIndexRequest;
+use App\Http\Requests\AdministratorBooks\SaveAdministratorBookCategoryRequest;
+use App\Services\AdministratorBooks\AdministratorBookCategoriesService;
 use Inertia\Inertia;
 
 class AdministratorBookCategoryController extends Controller
 {
-    public function index(Request $request)
-    {
-        $search = $request->get('search', '');
+    public function __construct(private readonly AdministratorBookCategoriesService $categories) {}
 
-        $categories = AdministratorBookCategory::withCount('books')
-            ->when($search, fn ($query) => $query->where('name', 'like', "%{$search}%"))
-            ->orderBy('name')
-            ->paginate(15)
-            ->withQueryString();
+    public function index(AdministratorBookCategoryIndexRequest $request)
+    {
+        $search = (string) $request->validated('search', '');
+        $categories = $this->categories->paginate($search);
 
         return Inertia::render('AdministratorBook/Categories', [
             'categories' => $categories->items(),
@@ -30,32 +29,17 @@ class AdministratorBookCategoryController extends Controller
         ]);
     }
 
-    public function store(Request $request)
+    public function store(SaveAdministratorBookCategoryRequest $request)
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', 'unique:administrator_book_categories,name'],
-            'description' => ['nullable', 'string'],
-        ]);
-
-        AdministratorBookCategory::create($validated);
+        $this->categories->create($request->validated());
 
         return redirect()->route('administrator-book-categories.index')
             ->with('success', 'Book category created successfully!');
     }
 
-    public function update(Request $request, AdministratorBookCategory $administratorBookCategory)
+    public function update(SaveAdministratorBookCategoryRequest $request, AdministratorBookCategory $administratorBookCategory)
     {
-        $validated = $request->validate([
-            'name' => [
-                'required',
-                'string',
-                'max:255',
-                'unique:administrator_book_categories,name,'.$administratorBookCategory->id,
-            ],
-            'description' => ['nullable', 'string'],
-        ]);
-
-        $administratorBookCategory->update($validated);
+        $this->categories->update($administratorBookCategory, $request->validated());
 
         return redirect()->route('administrator-book-categories.index')
             ->with('success', 'Book category updated successfully!');
@@ -63,14 +47,14 @@ class AdministratorBookCategoryController extends Controller
 
     public function destroy(AdministratorBookCategory $administratorBookCategory)
     {
-        $bookCount = $administratorBookCategory->books()->count();
+        $bookCount = $this->categories->bookCount($administratorBookCategory);
 
         if ($bookCount > 0) {
             return redirect()->route('administrator-book-categories.index')
                 ->with('error', "Cannot delete: {$bookCount} book(s) still use this category.");
         }
 
-        $administratorBookCategory->delete();
+        $this->categories->delete($administratorBookCategory);
 
         return redirect()->route('administrator-book-categories.index')
             ->with('success', 'Book category deleted successfully!');

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppLayout from '@/layouts/AppLayout.vue'
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3'
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3'
 import { route } from 'ziggy-js'
 import { ArrowLeft, AlertCircle, RotateCcw, Layers3, ShieldCheck } from '@lucide/vue'
 import { ref, computed } from 'vue'
@@ -150,7 +150,7 @@ async function submitFilesIndividually(filesToUpload: File[]) {
     }
 
     failedFilesMap.value = newFailed
-    batchStatus.value = `Upload complete! ${batchUploadedFiles.value} of ${batchTotalFiles.value} files uploaded.`
+    batchStatus.value = `${batchUploadedFiles.value} of ${batchTotalFiles.value} files queued for processing.`
     batchProgress.value = null
     reset()
 
@@ -169,13 +169,8 @@ async function submitFilesIndividually(filesToUpload: File[]) {
         return
     }
 
-    router.visit(route('documents.index'), {
-        only: [],
-        onFinish: () => {
-            selectedFiles.value = []
-            form.reset()
-        },
-    })
+    selectedFiles.value = []
+    form.reset()
 }
 
 /**
@@ -242,7 +237,7 @@ async function retryFailedFiles() {
     }
 
     failedFilesMap.value = newFailed
-    batchStatus.value = `Retry complete! ${batchUploadedFiles.value} of ${failed.length} failed files uploaded.`
+    batchStatus.value = `Retry complete: ${batchUploadedFiles.value} file(s) queued; ${newFailed.size} still failed.`
     batchProgress.value = null
     reset()
     isRetrying.value = false
@@ -263,13 +258,8 @@ async function retryFailedFiles() {
     fileErrors.value = remainingErrors
 
     if (failedFileNames.length === 0) {
-        router.visit(route('documents.index'), {
-            only: [],
-            onFinish: () => {
-                selectedFiles.value = []
-                form.reset()
-            },
-        })
+        selectedFiles.value = []
+        form.reset()
     }
 }
 
@@ -286,6 +276,7 @@ async function uploadSingleFile(file: File): Promise<void> {
         body: formData,
         headers: {
             'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json',
             'X-XSRF-TOKEN': getCsrfToken(),
         },
         credentials: 'same-origin',
@@ -426,17 +417,18 @@ const handleCancel = () => {
             </div>
 
             <!-- Post-upload summary with retry button -->
-            <div v-if="uploadSummary && uploadSummary.failed > 0" class="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40">
+            <div v-if="uploadSummary" :class="uploadSummary.failed > 0 ? 'rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/40' : 'rounded-xl border border-green-200 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/40'">
                 <div class="flex items-start gap-2">
-                    <AlertCircle class="w-5 h-5 text-amber-500 mt-0.5 shrink-0" />
+                    <AlertCircle v-if="uploadSummary.failed > 0" class="w-5 h-5 text-amber-500 mt-0.5 shrink-0" />
                     <div class="flex-1">
-                        <p class="text-sm font-semibold text-amber-800 dark:text-amber-200">
-                            {{ uploadSummary.success }} uploaded, {{ uploadSummary.failed }} failed.
+                        <p class="text-sm font-semibold" :class="uploadSummary.failed > 0 ? 'text-amber-800 dark:text-amber-200' : 'text-green-800 dark:text-green-200'">
+                            {{ uploadSummary.success }} queued for processing<span v-if="uploadSummary.failed > 0">, {{ uploadSummary.failed }} failed</span>.
                         </p>
                         <ul class="mt-1 list-inside list-disc text-sm text-amber-700 dark:text-amber-300">
                             <li v-for="name in uploadSummary.failedFiles" :key="name">{{ name }}</li>
                         </ul>
                         <div class="flex items-center gap-3 mt-3">
+                            <Link :href="route('documents.index')" class="text-sm underline">View document library</Link>
                             <button
                                 type="button"
                                 @click="retryFailedFiles"

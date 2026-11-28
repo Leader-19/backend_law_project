@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\ReadingHistory;
+use App\Http\Requests\ReadingHistory\UpdateReadingProgressRequest;
+use App\Services\ReadingHistory\ReadingHistoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -11,54 +13,26 @@ use Inertia\Response;
 
 class ReadingHistoryController extends Controller
 {
+    public function __construct(private readonly ReadingHistoryService $historyService) {}
+
     public function index(Request $request): Response
     {
         $viewableCategoryIds = $request->user()->getViewableCategoryIds();
-        $history = $request->user()
-            ->readingHistory()
-            ->whereHas('document.category', fn ($q) => $q->whereIn('categories.id', $viewableCategoryIds))
-            ->with([
-                'document:id,doc_name,doc_title,category_id,image',
-                'document.category:id,title',
-            ])
-            ->latest('last_opened_at')
-            ->paginate(12);
+        $history = $this->historyService->paginateForUser($request->user(), $viewableCategoryIds);
 
         return Inertia::render('ReadingHistory/Index', [
             'history' => $history,
         ]);
     }
 
-    public function updateProgress(Request $request): JsonResponse
+    public function updateProgress(UpdateReadingProgressRequest $request): JsonResponse
     {
-        $request->validate([
-            'document_id' => 'required|exists:documents,id',
-            'last_page' => 'required|integer|min:1',
-            'total_pages' => 'required|integer|min:1',
-        ]);
+        $validated = $request->validated();
 
         $user = $request->user();
-        $document = Document::with('category')->findOrFail($request->input('document_id'));
+        $document = Document::with('category')->findOrFail($validated['document_id']);
         abort_unless($document->category && $user->hasCategoryPermission('view', $document->category), 403);
-        $totalPages = (int) $request->input('total_pages');
-        $lastPage = (int) $request->input('last_page');
-
-        $progress = $totalPages > 0
-            ? round(($lastPage / $totalPages) * 100, 2)
-            : 0;
-
-        $history = ReadingHistory::updateOrCreate(
-            [
-                'user_id' => $user->id,
-                'document_id' => $request->input('document_id'),
-            ],
-            [
-                'last_page' => $lastPage,
-                'total_pages' => $totalPages,
-                'progress_percent' => $progress,
-                'last_opened_at' => now(),
-            ]
-        );
+        $history = $this->historyService->updateProgress($user, $document, (int) $validated['last_page'], (int) $validated['total_pages']);
 
         return response()->json([
             'progress_percent' => $history->progress_percent,
@@ -71,9 +45,7 @@ class ReadingHistoryController extends Controller
         $document = Document::with('category')->findOrFail($documentId);
         abort_unless($document->category && $request->user()->hasCategoryPermission('view', $document->category), 403);
 
-        $history = ReadingHistory::where('user_id', $request->user()->id)
-            ->where('document_id', $documentId)
-            ->first(['last_page', 'total_pages', 'progress_percent']);
+        $history = $this->historyService->progressFor($request->user(), $document);
 
         return response()->json([
             'last_page' => $history?->last_page ?? 1,
