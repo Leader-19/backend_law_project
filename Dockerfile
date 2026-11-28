@@ -21,11 +21,11 @@ RUN apk add --no-cache \
     libpng \
     freetype \
     libjpeg-turbo \
-    oniguruma \
-    $PHPIZE_DEPS
+    oniguruma
 
 # PHP extension build dependencies
 RUN apk add --no-cache --virtual .build-deps \
+    $PHPIZE_DEPS \
     icu-dev \
     libzip-dev \
     libpng-dev \
@@ -70,10 +70,6 @@ RUN composer install \
 # Install Vue / Node dependencies first for caching
 COPY package.json package-lock.json* ./
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-
-# install redis for store catching
-RUN pecl install redis \
-    && docker-php-ext-enable redis
 
 # Copy Laravel + Vue application
 COPY . .
