@@ -31,7 +31,7 @@ spec:
 
       initContainers:
         - name: copy-app-files
-          image: ghcr.io/leader-19/backend_law_project:0e88c29ccde16cafa7d038cf0f5c684b3cb8fc67
+          image: ghcr.io/leader-19/backend_law_project:511a4de16f0b308f89450443b60ac87e7f39d1c9
           imagePullPolicy: Always
           command:
             - /bin/sh
@@ -52,7 +52,7 @@ spec:
 
       containers:
         - name: laravel-backend
-          image: ghcr.io/leader-19/backend_law_project:0e88c29ccde16cafa7d038cf0f5c684b3cb8fc67
+          image: ghcr.io/leader-19/backend_law_project:511a4de16f0b308f89450443b60ac87e7f39d1c9
           imagePullPolicy: Always
           ports:
             - name: fastcgi
