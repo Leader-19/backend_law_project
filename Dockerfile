@@ -1,7 +1,7 @@
-# ==========================================
+# ============================================
 # Laravel 12 + Vue Production Dockerfile
 # PHP 8.3 + PHP-FPM + Composer + Node.js
-# ==========================================
+# ============================================
 
 FROM php:8.3-fpm-alpine
 
@@ -53,28 +53,31 @@ ENV COMPOSER_ALLOW_SUPERUSER=1
 ENV COMPOSER_NO_INTERACTION=1
 
 # Install PHP dependencies first for caching
+# --no-scripts is intentionally omitted: the post-autoload-dump hook runs
+# `package:discover`, which registers the Laravel Wayfinder service provider
+# so that `php artisan wayfinder:generate` (called by the Vite plugin below)
+# can boot the app and resolve routes.
 COPY composer.json composer.lock ./
-
-RUN composer install \
-    --no-dev \
-    --prefer-dist \
-    --no-interaction \
-    --no-progress \
-    --optimize-autoloader \
-    --no-scripts
+RUN composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
 
 # Install Vue / Node dependencies first for caching
 COPY package.json package-lock.json* ./
-
 RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
 # Copy Laravel + Vue application
 COPY . .
 
-# Generate Wayfinder routes, build Vue Vite assets, and clean up node_modules
+# Generate Wayfinder routes, actions, and form variants BEFORE the Vite build.
+# The Wayfinder files are git-ignored (regenerated on every build), so they
+# must be produced here, after composer has booted the Laravel app and after
+# node_modules is installed, but BEFORE npm run build.
 RUN php artisan package:discover --ansi \
-    && npm run build \
-    && rm -rf node_modules \
+    && php artisan wayfinder:generate --with-form \
+    && npm run build
+
+# Remove node so the final image is lean, but keep the generated Wayfinder
+# type files so the Vite plugin resolves them at build/utils time.
+RUN rm -rf node_modules \
     && apk del npm
 
 # Laravel directories and permissions

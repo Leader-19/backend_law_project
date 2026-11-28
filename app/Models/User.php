@@ -2,9 +2,6 @@
 
 namespace App\Models;
 
-use App\Models\Category;
-use App\Models\SubscriptionPlan;
-use App\Models\UserSubscription;
 use App\Notifications\VerifyApiEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail;
